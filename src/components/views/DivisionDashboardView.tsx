@@ -1,0 +1,267 @@
+"use client";
+
+import React, { useMemo } from "react";
+import { Layers, Building2, Stethoscope, Package, Activity } from "lucide-react";
+import {
+  computeDoctorAnalytics,
+  computeInstituteAnalytics,
+  computeProductAnalytics,
+} from "@/lib/analytics";
+import { DIVISIONS, formatINR, formatPercent } from "@/lib/format";
+import { DivisionName, InvoiceRecord } from "@/lib/types";
+
+interface DivisionDashboardViewProps {
+  invoices: InvoiceRecord[];
+  activeDivision: DivisionName;
+  onChangeDivision: (div: DivisionName) => void;
+  onOpenInstituteLedger: (instituteId: string) => void;
+}
+
+const DIVISION_META: Record<DivisionName, { subtitle: string; badge: string }> = {
+  Arthroscopy: {
+    subtitle: "Smith & Nephew, Osteocare, Local & MJ Surgical — Sports Medicine, Shoulder & Knee",
+    badge: "bg-teal-600",
+  },
+  Bonesurg: {
+    subtitle: "Trauma Locking Plates, Intramedullary Nails, DHS & Joint Fixation Systems",
+    badge: "bg-sky-600",
+  },
+  NPWT: {
+    subtitle: "PICO 7, RENASYS Touch Canisters & Negative Pressure Wound Therapy Kits",
+    badge: "bg-amber-500",
+  },
+};
+
+export function DivisionDashboardView({
+  invoices,
+  activeDivision,
+  onChangeDivision,
+  onOpenInstituteLedger,
+}: DivisionDashboardViewProps) {
+  const divInvoices = useMemo(
+    () => invoices.filter((i) => i.division === activeDivision),
+    [invoices, activeDivision]
+  );
+
+  const stats = useMemo(() => {
+    let billed = 0;
+    let collected = 0;
+    let due = 0;
+    let units = 0;
+    for (const inv of divInvoices) {
+      billed += inv.net_total;
+      collected += inv.paid_amount;
+      due += inv.pending_due;
+      units += inv.items.reduce((s, it) => s + it.qty, 0);
+    }
+    return {
+      billed,
+      collected,
+      due,
+      units,
+      cases: divInvoices.length,
+      efficiency: billed > 0 ? (collected / billed) * 100 : 0,
+    };
+  }, [divInvoices]);
+
+  const topDoctors = useMemo(() => computeDoctorAnalytics(divInvoices).slice(0, 10), [divInvoices]);
+  const topInstitutes = useMemo(() => computeInstituteAnalytics(divInvoices).slice(0, 10), [divInvoices]);
+  const productStats = useMemo(() => computeProductAnalytics(divInvoices), [divInvoices]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
+            <Layers className="w-6 h-6 text-teal-600" />
+            Division Dashboard — {activeDivision}
+          </h1>
+          <p className="text-sm text-slate-500">{DIVISION_META[activeDivision].subtitle}</p>
+        </div>
+
+        {/* Division Switcher */}
+        <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+          {DIVISIONS.map((div) => (
+            <button
+              key={div}
+              type="button"
+              onClick={() => onChangeDivision(div)}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                activeDivision === div
+                  ? `${DIVISION_META[div].badge} text-white shadow-2xs`
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              {div}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Division KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400">Division Billed</div>
+          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">{formatINR(stats.billed)}</div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400">Collected</div>
+          <div className="text-xl font-bold text-emerald-700 tabular-nums mt-1">{formatINR(stats.collected)}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{formatPercent(stats.efficiency)} efficiency</div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400">Pending Due</div>
+          <div className="text-xl font-bold text-rose-700 tabular-nums mt-1">{formatINR(stats.due)}</div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400">Units Sold</div>
+          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">{stats.units}</div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400">Surgical Cases</div>
+          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">{stats.cases}</div>
+        </div>
+      </div>
+
+      {/* Manufacturer & Case Type Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl border border-slate-200 p-5">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 mb-3">
+            <Package className="w-4 h-4 text-teal-600" />
+            Manufacturer Mix ({activeDivision})
+          </h2>
+          {productStats.byManufacturer.length === 0 ? (
+            <p className="text-xs text-slate-500">No entries recorded for this division yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {productStats.byManufacturer.map((m) => (
+                <div key={m.manufacturerId}>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-semibold text-slate-800">
+                      {m.manufacturerName}{" "}
+                      <span className="text-slate-400 font-normal">({m.unitsSold} units)</span>
+                    </span>
+                    <span className="font-bold text-slate-900 tabular-nums">
+                      {formatINR(m.revenue)} ({formatPercent(m.sharePercent)})
+                    </span>
+                  </div>
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-teal-600 rounded-full"
+                      style={{ width: `${Math.max(2, m.sharePercent)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-5">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 mb-3">
+            <Activity className="w-4 h-4 text-sky-600" />
+            Case Type Mix ({activeDivision})
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 text-[11px] uppercase">
+                  <th className="py-2 text-left">Case Type</th>
+                  <th className="py-2 text-right">Cases</th>
+                  <th className="py-2 text-right">Units</th>
+                  <th className="py-2 text-right">Billed (₹)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {productStats.byCaseType.map((c) => (
+                  <tr key={c.caseTypeId}>
+                    <td className="py-2 font-semibold text-slate-800">{c.caseTypeName}</td>
+                    <td className="py-2 text-right tabular-nums">{c.casesCount}</td>
+                    <td className="py-2 text-right tabular-nums">{c.unitsSold}</td>
+                    <td className="py-2 text-right font-bold tabular-nums">{formatINR(c.billed)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Top Doctors & Top Institutes Leaderboards */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center gap-2">
+            <Stethoscope className="w-4 h-4 text-teal-600" />
+            <h2 className="text-sm font-bold text-slate-900">Top Doctors — {activeDivision}</h2>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase">
+                <th className="py-2.5 px-4 text-left">#</th>
+                <th className="py-2.5 px-4 text-left">Doctor</th>
+                <th className="py-2.5 px-4 text-right">Cases</th>
+                <th className="py-2.5 px-4 text-right">Units</th>
+                <th className="py-2.5 px-4 text-right">Billed (₹)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {topDoctors.map((d, idx) => (
+                <tr key={d.doctorId} className="hover:bg-slate-50">
+                  <td className="py-2.5 px-4 font-bold text-slate-400">{idx + 1}</td>
+                  <td className="py-2.5 px-4">
+                    <div className="font-semibold text-slate-900">{d.doctorName}</div>
+                    <div className="text-[11px] text-slate-400">{d.topCaseType} • {d.topInstitute}</div>
+                  </td>
+                  <td className="py-2.5 px-4 text-right tabular-nums">{d.casesCount}</td>
+                  <td className="py-2.5 px-4 text-right tabular-nums">{d.unitsSold}</td>
+                  <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums">
+                    {formatINR(d.billed)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-sky-600" />
+            <h2 className="text-sm font-bold text-slate-900">Top Institutes — {activeDivision}</h2>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase">
+                <th className="py-2.5 px-4 text-left">#</th>
+                <th className="py-2.5 px-4 text-left">Institute / Hospital</th>
+                <th className="py-2.5 px-4 text-right">Units</th>
+                <th className="py-2.5 px-4 text-right">Billed (₹)</th>
+                <th className="py-2.5 px-4 text-right">Due (₹)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {topInstitutes.map((inst, idx) => (
+                <tr
+                  key={inst.instituteId}
+                  onClick={() => onOpenInstituteLedger(inst.instituteId)}
+                  className="hover:bg-teal-50/40 cursor-pointer"
+                >
+                  <td className="py-2.5 px-4 font-bold text-slate-400">{idx + 1}</td>
+                  <td className="py-2.5 px-4 font-semibold text-teal-800 hover:underline">
+                    {inst.instituteName}
+                  </td>
+                  <td className="py-2.5 px-4 text-right tabular-nums">{inst.unitsSold}</td>
+                  <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums">
+                    {formatINR(inst.billed)}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-semibold text-rose-700 tabular-nums">
+                    {formatINR(inst.due)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,414 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  LayoutDashboard,
+  FileText,
+  Layers,
+  Stethoscope,
+  Building2,
+  PackageSearch,
+  Settings2,
+  FileSpreadsheet,
+  Plus,
+  Menu,
+  X,
+  Activity,
+  Sparkles,
+} from "lucide-react";
+import { formatINR } from "@/lib/format";
+import { ConfigItem, DivisionName, InvoiceRecord } from "@/lib/types";
+import { AiAnalyticsDrawer } from "./AiAnalyticsDrawer";
+import { InvoiceFormModal } from "./InvoiceFormModal";
+import { PaymentModal } from "./PaymentModal";
+import { ExecutiveDashboardView } from "./views/ExecutiveDashboardView";
+import { SalesRegisterView } from "./views/SalesRegisterView";
+import { DivisionDashboardView } from "./views/DivisionDashboardView";
+import { DoctorAnalyticsView } from "./views/DoctorAnalyticsView";
+import { InstituteLedgerView } from "./views/InstituteLedgerView";
+import { ProductAnalyticsView } from "./views/ProductAnalyticsView";
+import { ConfigListsView } from "./views/ConfigListsView";
+import { ImportExportView } from "./views/ImportExportView";
+
+type NavPage =
+  | "executive"
+  | "sales"
+  | "divisions"
+  | "doctors"
+  | "institutes"
+  | "products"
+  | "config"
+  | "import";
+
+interface EmsurgAppProps {
+  initialInvoices: InvoiceRecord[];
+  initialConfigItems: ConfigItem[];
+}
+
+const NAV_ITEMS: { key: NavPage; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { key: "executive", label: "Executive Dashboard", icon: LayoutDashboard },
+  { key: "sales", label: "Daily Sales & Invoices", icon: FileText },
+  { key: "divisions", label: "Division Dashboards", icon: Layers },
+  { key: "doctors", label: "Doctor Analytics", icon: Stethoscope },
+  { key: "institutes", label: "Institutes & Ledger", icon: Building2 },
+  { key: "products", label: "Products & Brands", icon: PackageSearch },
+  { key: "config", label: "Master Config Lists", icon: Settings2 },
+  { key: "import", label: "Upload Daily Raw Sheet", icon: FileSpreadsheet },
+];
+
+export function EmsurgApp({ initialInvoices, initialConfigItems }: EmsurgAppProps) {
+  const [page, setPage] = useState<NavPage>("executive");
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialInvoices);
+  const [configItems, setConfigItems] = useState<ConfigItem[]>(initialConfigItems);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+
+  // Navigation contextual states
+  const [selectedMonth, setSelectedMonth] = useState<string>("ALL");
+  const [activeDivision, setActiveDivision] = useState<DivisionName>("Arthroscopy");
+  const [selectedInstituteId, setSelectedInstituteId] = useState<string | null>(null);
+
+  // Modals & AI Drawer
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
+  const [editingInvoice, setEditingInvoice] = useState<InvoiceRecord | null>(null);
+  const [paymentInvoice, setPaymentInvoice] = useState<InvoiceRecord | null>(null);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setAiDrawerOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const refreshData = useCallback(async () => {
+    const [invRes, cfgRes] = await Promise.all([
+      fetch("/api/invoices", { cache: "no-store" }),
+      fetch("/api/config?includeInactive=true", { cache: "no-store" }),
+    ]);
+    if (invRes.ok) {
+      const data = await invRes.json();
+      setInvoices(data.invoices);
+    }
+    if (cfgRes.ok) {
+      const data = await cfgRes.json();
+      setConfigItems(data.items);
+    }
+  }, []);
+
+  const handleSeedSampleData = useCallback(async () => {
+    setSeeding(true);
+    try {
+      const res = await fetch("/api/seed", { method: "POST" });
+      if (res.ok) {
+        await refreshData();
+      }
+    } finally {
+      setSeeding(false);
+    }
+  }, [refreshData]);
+
+  const suggestedInvoiceNo = useMemo(() => {
+    let maxNum = invoices.length;
+    for (const inv of invoices) {
+      const match = inv.invoice_no.match(/(\d+)$/);
+      if (match) {
+        maxNum = Math.max(maxNum, Number(match[1]));
+      }
+    }
+    return `EMS/26-27/${String(maxNum + 1).padStart(3, "0")}`;
+  }, [invoices]);
+
+  const quickTotals = useMemo(() => {
+    let billed = 0;
+    let due = 0;
+    for (const i of invoices) {
+      billed += i.net_total;
+      due += i.pending_due;
+    }
+    return { billed, due };
+  }, [invoices]);
+
+  const handleDeleteInvoice = async (inv: InvoiceRecord) => {
+    if (!window.confirm(`Delete surgical invoice ${inv.invoice_no} (${inv.institute_name})?`)) {
+      return;
+    }
+    const res = await fetch(`/api/invoices/${inv.id}`, { method: "DELETE" });
+    if (res.ok) {
+      await refreshData();
+    }
+  };
+
+  const openNewInvoice = () => {
+    setEditingInvoice(null);
+    setInvoiceModalOpen(true);
+  };
+
+  const openEditInvoice = (inv: InvoiceRecord) => {
+    setEditingInvoice(inv);
+    setInvoiceModalOpen(true);
+  };
+
+  const navigateToPage = (next: NavPage) => {
+    setPage(next);
+    setMobileMenuOpen(false);
+  };
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Sidebar Desktop */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-slate-900 text-slate-100 border-r border-slate-800 z-30">
+        <div className="px-5 py-5 border-b border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center shadow-sm">
+              <Activity className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <div className="font-bold text-base tracking-tight text-white">EMSURG CRM</div>
+              <div className="text-[11px] text-slate-400">Emsurg Healthcare (India)</div>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = page === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  if (item.key === "institutes") setSelectedInstituteId(null);
+                  navigateToPage(item.key);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? "bg-teal-600 text-white shadow-sm"
+                    : "text-slate-300 hover:text-white hover:bg-slate-800/80"
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-white" : "text-slate-400"}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-800 bg-slate-950/50 space-y-2 text-xs">
+          <div className="flex items-center justify-between text-slate-400">
+            <span>FY 2026–27 Billed</span>
+            <span className="font-bold text-white tabular-nums">{formatINR(quickTotals.billed, true)}</span>
+          </div>
+          <div className="flex items-center justify-between text-slate-400">
+            <span>Pending Dues</span>
+            <span className="font-bold text-rose-400 tabular-nums">{formatINR(quickTotals.due, true)}</span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/60"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-64 max-w-[80vw] bg-slate-900 text-white flex flex-col h-full z-10">
+            <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div className="font-bold text-base">EMSURG CRM</div>
+              <button type="button" onClick={() => setMobileMenuOpen(false)}>
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = page === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => navigateToPage(item.key)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${
+                      active ? "bg-teal-600 text-white" : "text-slate-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        {/* Top Utility Header */}
+        <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500">
+              <span className="font-semibold text-slate-800">Emsurg Healthcare (India) Pvt. Ltd.</span>
+              <span>•</span>
+              <span>FY 2026–27</span>
+              <span>•</span>
+              <span className="text-teal-700 font-semibold">{invoices.length} Surgical Invoices</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setAiDrawerOpen(true)}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-teal-600" />
+              <span>Ask EMSURG AI</span>
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-500">
+                Ctrl K
+              </kbd>
+            </button>
+            <button
+              type="button"
+              onClick={openNewInvoice}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-2xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> New Surgical Entry / Invoice
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          {page === "executive" && (
+            <ExecutiveDashboardView
+              invoices={invoices}
+              onNewInvoice={openNewInvoice}
+              onUploadRawSheet={() => navigateToPage("import")}
+              onSeedSampleData={handleSeedSampleData}
+              seeding={seeding}
+              onNavigateDivision={(div) => {
+                setActiveDivision(div);
+                navigateToPage("divisions");
+              }}
+              onNavigateMonth={(monthKey) => {
+                setSelectedMonth(monthKey);
+                navigateToPage("sales");
+              }}
+            />
+          )}
+
+          {page === "sales" && (
+            <SalesRegisterView
+              invoices={invoices}
+              selectedMonth={selectedMonth}
+              onSelectMonth={setSelectedMonth}
+              onNewInvoice={openNewInvoice}
+              onEditInvoice={openEditInvoice}
+              onOpenPayment={(inv) => setPaymentInvoice(inv)}
+              onDeleteInvoice={handleDeleteInvoice}
+              onOpenInstituteLedger={(instId) => {
+                setSelectedInstituteId(instId);
+                navigateToPage("institutes");
+              }}
+            />
+          )}
+
+          {page === "divisions" && (
+            <DivisionDashboardView
+              invoices={invoices}
+              activeDivision={activeDivision}
+              onChangeDivision={setActiveDivision}
+              onOpenInstituteLedger={(instId) => {
+                setSelectedInstituteId(instId);
+                navigateToPage("institutes");
+              }}
+            />
+          )}
+
+          {page === "doctors" && (
+            <DoctorAnalyticsView invoices={invoices} configItems={configItems} />
+          )}
+
+          {page === "institutes" && (
+            <InstituteLedgerView
+              invoices={invoices}
+              selectedInstituteId={selectedInstituteId}
+              onSelectInstitute={setSelectedInstituteId}
+              onOpenPayment={(inv) => setPaymentInvoice(inv)}
+            />
+          )}
+
+          {page === "products" && <ProductAnalyticsView invoices={invoices} />}
+
+          {page === "config" && (
+            <ConfigListsView configItems={configItems} onRefresh={refreshData} />
+          )}
+
+          {page === "import" && (
+            <ImportExportView
+              invoices={invoices}
+              onImportDone={refreshData}
+              onSeedSampleData={handleSeedSampleData}
+              seeding={seeding}
+              onOpenInstituteLedger={(instId) => {
+                setSelectedInstituteId(instId);
+                navigateToPage("institutes");
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Global Modals */}
+      <InvoiceFormModal
+        open={invoiceModalOpen}
+        onClose={() => {
+          setInvoiceModalOpen(false);
+          setEditingInvoice(null);
+        }}
+        onSaved={refreshData}
+        configItems={configItems}
+        editingInvoice={editingInvoice}
+        suggestedInvoiceNo={suggestedInvoiceNo}
+      />
+
+      <PaymentModal
+        invoice={paymentInvoice}
+        onClose={() => setPaymentInvoice(null)}
+        onSaved={refreshData}
+      />
+
+      {/* Floating Ask EMSURG AI Button */}
+      {!aiDrawerOpen && (
+        <button
+          type="button"
+          onClick={() => setAiDrawerOpen(true)}
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xl border border-slate-700 transition-transform hover:scale-[1.02] cursor-pointer no-print"
+        >
+          <span className="w-6 h-6 rounded-full bg-teal-600 flex items-center justify-center">
+            <Sparkles className="w-3.5 h-3.5 text-white" />
+          </span>
+          <span>Ask EMSURG AI</span>
+          <kbd className="hidden sm:inline-flex px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300 border border-slate-700">
+            Ctrl+K
+          </kbd>
+        </button>
+      )}
+
+      <AiAnalyticsDrawer open={aiDrawerOpen} onClose={() => setAiDrawerOpen(false)} />
+    </div>
+  );
+}

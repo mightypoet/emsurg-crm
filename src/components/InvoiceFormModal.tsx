@@ -1,0 +1,608 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import { Plus, Trash2, X, CheckCircle2, Calculator } from "lucide-react";
+import { deriveFinancialMonth, DIVISIONS, formatINR, PAYMENT_MODES } from "@/lib/format";
+import { ConfigItem, DivisionName, InvoiceInput, InvoiceRecord, PaymentMode } from "@/lib/types";
+import { SearchableSelect, SelectOption } from "./SearchableSelect";
+
+interface LineItemDraft {
+  key: string;
+  product_name: string;
+  manufacturer: string;
+  qty: number;
+  amount: number;
+}
+
+interface InvoiceFormModalProps {
+  open: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+  configItems: ConfigItem[];
+  editingInvoice?: InvoiceRecord | null;
+  suggestedInvoiceNo?: string;
+}
+
+export function InvoiceFormModal({
+  open,
+  onClose,
+  onSaved,
+  configItems,
+  editingInvoice,
+  suggestedInvoiceNo = "EMS/26-27/034",
+}: InvoiceFormModalProps) {
+  const [invoiceNo, setInvoiceNo] = useState(suggestedInvoiceNo);
+  const [invoiceDate, setInvoiceDate] = useState("2026-12-10");
+  const [division, setDivision] = useState<DivisionName>("Arthroscopy");
+  const [instituteName, setInstituteName] = useState<string>("");
+  const [doctorName, setDoctorName] = useState<string>("");
+  const [caseType, setCaseType] = useState<string>("");
+  const [salesRep, setSalesRep] = useState<string>("");
+  const [crNote, setCrNote] = useState<number>(0);
+  const [paidAmount, setPaidAmount] = useState<number>(0);
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>("Credit");
+  const [paymentDate, setPaymentDate] = useState<string>("");
+  const [items, setItems] = useState<LineItemDraft[]>([
+    { key: "row-1", product_name: "", manufacturer: "", qty: 1, amount: 0 },
+  ]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    if (editingInvoice) {
+      setInvoiceNo(editingInvoice.invoice_no);
+      setInvoiceDate(editingInvoice.invoice_date);
+      setDivision(editingInvoice.division);
+      setInstituteName(editingInvoice.institute_name);
+      setDoctorName(editingInvoice.doctor_name);
+      setCaseType(editingInvoice.case_type_name);
+      setSalesRep(editingInvoice.sales_rep_name);
+      setCrNote(editingInvoice.cr_note);
+      setPaidAmount(editingInvoice.paid_amount);
+      setPaymentMode(editingInvoice.payment_mode);
+      setPaymentDate(editingInvoice.payment_date || "");
+      setItems(
+        editingInvoice.items.map((it, idx) => ({
+          key: `edit-${it.id ?? idx}`,
+          product_name: it.product_name,
+          manufacturer: it.manufacturer,
+          qty: it.qty,
+          amount: it.amount,
+        }))
+      );
+    } else {
+      setInvoiceNo(suggestedInvoiceNo);
+      setInvoiceDate(new Date().toISOString().slice(0, 10));
+      setDivision("Arthroscopy");
+      setInstituteName("");
+      setDoctorName("");
+      setCaseType("");
+      setSalesRep("");
+      setCrNote(0);
+      setPaidAmount(0);
+      setPaymentMode("Credit");
+      setPaymentDate("");
+      setItems([{ key: `row-${Date.now()}`, product_name: "", manufacturer: "", qty: 1, amount: 0 }]);
+    }
+  }, [open, editingInvoice, suggestedInvoiceNo]);
+
+  const byCategory = useMemo(() => {
+    const map: Record<string, ConfigItem[]> = {
+      institute: [],
+      doctor: [],
+      product: [],
+      manufacturer: [],
+      case_type: [],
+      sales_rep: [],
+    };
+    for (const c of configItems) {
+      if (c.is_active === 1 && map[c.category]) {
+        map[c.category].push(c);
+      }
+    }
+    return map;
+  }, [configItems]);
+
+  const toOptions = (list: ConfigItem[]): SelectOption[] =>
+    list.map((c) => {
+      let sublabel: string | undefined;
+      if (c.meta) {
+        try {
+          const parsed = JSON.parse(c.meta);
+          sublabel = [parsed.city, parsed.type, parsed.specialty, parsed.division, parsed.defaultManufacturer]
+            .filter(Boolean)
+            .join(" • ");
+        } catch {
+          sublabel = c.meta;
+        }
+      }
+      return { value: c.name, label: c.name, sublabel };
+    });
+
+  const instituteOptions = useMemo(() => toOptions(byCategory.institute), [byCategory]);
+  const doctorOptions = useMemo(() => toOptions(byCategory.doctor), [byCategory]);
+  const productOptions = useMemo(() => toOptions(byCategory.product), [byCategory]);
+  const manufacturerOptions = useMemo(() => toOptions(byCategory.manufacturer), [byCategory]);
+  const caseTypeOptions = useMemo(() => toOptions(byCategory.case_type), [byCategory]);
+  const salesRepOptions = useMemo(() => toOptions(byCategory.sales_rep), [byCategory]);
+
+  const { financialMonth } = useMemo(() => deriveFinancialMonth(invoiceDate), [invoiceDate]);
+
+  const baseAmount = useMemo(
+    () => items.reduce((sum, it) => sum + Number(it.amount || 0), 0),
+    [items]
+  );
+  const totalQty = useMemo(
+    () => items.reduce((sum, it) => sum + Number(it.qty || 0), 0),
+    [items]
+  );
+  const netTotal = Math.max(0, baseAmount - Number(crNote || 0));
+  const pendingDue = Math.max(0, netTotal - Number(paidAmount || 0));
+
+  const addRow = () => {
+    setItems((prev) => [
+      ...prev,
+      { key: `row-${Date.now()}-${prev.length}`, product_name: "", manufacturer: "", qty: 1, amount: 0 },
+    ]);
+  };
+
+  const removeRow = (key: string) => {
+    if (items.length <= 1) return;
+    setItems((prev) => prev.filter((r) => r.key !== key));
+  };
+
+  const handleProductChange = (key: string, prodName: string) => {
+    const prod = byCategory.product.find((p) => p.name === prodName);
+    let defaultMfr = "";
+    if (prod?.meta) {
+      try {
+        const parsed = JSON.parse(prod.meta);
+        if (parsed.defaultManufacturer) {
+          defaultMfr = String(parsed.defaultManufacturer);
+        }
+      } catch {
+        // ignore invalid meta
+      }
+    }
+    setItems((prev) =>
+      prev.map((row) =>
+        row.key === key
+          ? {
+              ...row,
+              product_name: prodName,
+              manufacturer: row.manufacturer || defaultMfr,
+            }
+          : row
+      )
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!invoiceNo.trim() || !invoiceDate || !instituteName || !doctorName || !caseType || !salesRep) {
+      setError("Please complete all required Invoice Header fields from the Master Config Lists.");
+      return;
+    }
+
+    const invalidLine = items.find((it) => !it.product_name || !it.manufacturer || it.qty <= 0 || it.amount < 0);
+    if (invalidLine) {
+      setError("Every line item must have a Product, Manufacturer, Quantity ≥ 1, and valid Amount.");
+      return;
+    }
+
+    const payload: InvoiceInput = {
+      invoice_no: invoiceNo.trim(),
+      invoice_date: invoiceDate,
+      division,
+      institute_name: instituteName,
+      doctor_name: doctorName,
+      case_type: caseType,
+      sales_rep: salesRep,
+      cr_note: Number(crNote || 0),
+      paid_amount: Number(paidAmount || 0),
+      payment_mode: paymentMode,
+      payment_date: paymentDate || null,
+      items: items.map((it) => ({
+        product_name: it.product_name,
+        manufacturer: it.manufacturer,
+        qty: Number(it.qty),
+        amount: Number(it.amount),
+      })),
+    };
+
+    setSaving(true);
+    try {
+      const url = editingInvoice ? `/api/invoices/${editingInvoice.id}` : "/api/invoices";
+      const method = editingInvoice ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to save invoice");
+      }
+      onSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save invoice");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-3 sm:p-6 overflow-y-auto">
+      <div className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto max-h-[94vh] flex flex-col">
+        {/* Header */}
+        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+          <div>
+            <h2 className="text-lg font-bold tracking-tight">
+              {editingInvoice ? `Edit Surgical Invoice — ${editingInvoice.invoice_no}` : "New Surgical Entry / Invoice"}
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Structured parent invoice with multi-item surgical implants & real-time INR calculations
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="overflow-y-auto p-6 space-y-6 flex-1">
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+              {error}
+            </div>
+          )}
+
+          {/* Section 1: Invoice Header */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                1. Surgical Invoice Header (Zero Blank Parent Fields)
+              </h3>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-teal-50 text-teal-800 border border-teal-200">
+                Financial Month: {financialMonth}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Date <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="date"
+                  value={invoiceDate}
+                  onChange={(e) => setInvoiceDate(e.target.value)}
+                  required
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Invoice No <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={invoiceNo}
+                  onChange={(e) => setInvoiceNo(e.target.value)}
+                  placeholder="e.g. EMS/26-27/034"
+                  required
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Division <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  value={division}
+                  onChange={(e) => setDivision(e.target.value as DivisionName)}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-teal-600"
+                >
+                  {DIVISIONS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <SearchableSelect
+                label="Case Type"
+                required
+                options={caseTypeOptions}
+                value={caseType}
+                onChange={(v) => setCaseType(String(v))}
+                placeholder="ACL, REGENETEN, Shoulder..."
+              />
+
+              <SearchableSelect
+                label="Institute / Hospital"
+                required
+                options={instituteOptions}
+                value={instituteName}
+                onChange={(v) => setInstituteName(String(v))}
+                placeholder="Search standardized hospital..."
+                className="sm:col-span-2"
+              />
+
+              <SearchableSelect
+                label="Doctor Name"
+                required
+                options={doctorOptions}
+                value={doctorName}
+                onChange={(v) => setDoctorName(String(v))}
+                placeholder="Search surgeon..."
+              />
+
+              <SearchableSelect
+                label="Sales Rep / Person"
+                required
+                options={salesRepOptions}
+                value={salesRep}
+                onChange={(v) => setSalesRep(String(v))}
+                placeholder="Select sales rep..."
+              />
+            </div>
+          </div>
+
+          {/* Section 2: Dynamic Line Items */}
+          <div className="rounded-xl border border-slate-200 overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  2. Product Line Items ({items.length} items • {totalQty} total units)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Add every implant/consumable billed on this invoice instead of leaving blank rows in Sheets.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addRow}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Product Row
+              </button>
+            </div>
+
+            <div className="divide-y divide-slate-100 p-3 space-y-2.5 bg-white">
+              {items.map((row, idx) => (
+                <div
+                  key={row.key}
+                  className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end pt-2 first:pt-0"
+                >
+                  <div className="md:col-span-5">
+                    <SearchableSelect
+                      label={idx === 0 ? "Product Name" : undefined}
+                      size="sm"
+                      required
+                      options={productOptions}
+                      value={row.product_name}
+                      onChange={(v) => handleProductChange(row.key, String(v))}
+                      placeholder="Select product..."
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <SearchableSelect
+                      label={idx === 0 ? "Manufacturer" : undefined}
+                      size="sm"
+                      required
+                      options={manufacturerOptions}
+                      value={row.manufacturer}
+                      onChange={(v) =>
+                        setItems((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, manufacturer: String(v) } : r
+                          )
+                        )
+                      }
+                      placeholder="Manufacturer..."
+                    />
+                  </div>
+                  <div className="md:col-span-1">
+                    {idx === 0 && (
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">QTY</label>
+                    )}
+                    <input
+                      type="number"
+                      min={1}
+                      value={row.qty}
+                      onChange={(e) =>
+                        setItems((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, qty: Math.max(1, Number(e.target.value)) } : r
+                          )
+                        )
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    {idx === 0 && (
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Amount (₹)</label>
+                    )}
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      value={row.amount}
+                      onChange={(e) =>
+                        setItems((prev) =>
+                          prev.map((r) =>
+                            r.key === row.key ? { ...r, amount: Math.max(0, Number(e.target.value)) } : r
+                          )
+                        )
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <div className="md:col-span-1 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={items.length <= 1}
+                      onClick={() => removeRow(row.key)}
+                      title="Remove line item"
+                      className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Section 3: Financials & Payment */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                <Calculator className="w-3.5 h-3.5 text-teal-600" />
+                3. Financials & Payment Settlement
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setPaidAmount(netTotal);
+                  if (paymentMode === "Credit") setPaymentMode("NEFT");
+                  if (!paymentDate) setPaymentDate(invoiceDate);
+                }}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-800 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" /> Mark Fully Paid ({formatINR(netTotal)})
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+              <div className="bg-white rounded-lg border border-slate-200 p-2.5">
+                <div className="text-[11px] font-medium text-slate-500">Base Amount</div>
+                <div className="text-base font-bold text-slate-900 tabular-nums mt-0.5">
+                  {formatINR(baseAmount)}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Credit Note (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={crNote}
+                  onChange={(e) => setCrNote(Math.max(0, Number(e.target.value)))}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
+                />
+              </div>
+
+              <div className="bg-teal-50/80 rounded-lg border border-teal-200 p-2.5">
+                <div className="text-[11px] font-semibold text-teal-700">Net Total</div>
+                <div className="text-base font-bold text-teal-900 tabular-nums mt-0.5">
+                  {formatINR(netTotal)}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Paid Amount (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={netTotal}
+                  value={paidAmount}
+                  onChange={(e) => setPaidAmount(Math.max(0, Number(e.target.value)))}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
+                />
+              </div>
+
+              <div
+                className={`rounded-lg border p-2.5 ${
+                  pendingDue > 0
+                    ? "bg-rose-50/80 border-rose-200"
+                    : "bg-emerald-50/80 border-emerald-200"
+                }`}
+              >
+                <div
+                  className={`text-[11px] font-semibold ${
+                    pendingDue > 0 ? "text-rose-700" : "text-emerald-700"
+                  }`}
+                >
+                  Pending Due
+                </div>
+                <div
+                  className={`text-base font-bold tabular-nums mt-0.5 ${
+                    pendingDue > 0 ? "text-rose-900" : "text-emerald-900"
+                  }`}
+                >
+                  {formatINR(pendingDue)}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Mode</label>
+                <select
+                  value={paymentMode}
+                  onChange={(e) => setPaymentMode(e.target.value as PaymentMode)}
+                  className="w-full h-10 px-2.5 rounded-lg border border-slate-300 bg-white text-sm font-medium text-slate-900 focus:outline-none focus:border-teal-600"
+                >
+                  {PAYMENT_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Date</label>
+                <input
+                  type="date"
+                  value={paymentDate}
+                  onChange={(e) => setPaymentDate(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-end">
+                <div className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white flex items-center text-xs text-slate-500">
+                  Partial or follow-up settlements with UTR/remarks can be logged anytime via the <strong className="mx-1 text-slate-700">Pay</strong> button in the register.
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Footer Actions */}
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-sm font-semibold shadow-sm cursor-pointer"
+            >
+              {saving ? "Saving Invoice..." : editingInvoice ? "Update Invoice" : "Save Surgical Invoice"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

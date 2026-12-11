@@ -29,134 +29,49 @@ import {
   formatINR,
   PAYMENT_MODES,
 } from "@/lib/format";
-import { canonicalizeName, inferDivision, normalizePaymentMode } from "@/lib/normalize";
-import { DivisionName, InvoiceRecord, PaymentMode } from "@/lib/types";
+import {
+  ALL_MONTHLY_TABS_VALUE,
+  autoDetectColumnMap,
+  CrmFieldKey,
+  ExtractedInvoice,
+  ExtractedItem,
+  extractGroupedInvoicesFromSheet,
+  extractWorkbookAllMonthlyTabs,
+  FIELD_DEFS,
+  isMonthlySheetName,
+  parseSheetWithAutoHeader,
+  TabExtractionSummary,
+} from "@/lib/rawSheetExtractor";
+import { ConfigItem, DivisionName, InvoiceRecord, PartyNameMapping, PaymentMode } from "@/lib/types";
+import { TallyUploaderLane } from "../TallyUploaderLane";
 
 interface ImportExportViewProps {
   invoices: InvoiceRecord[];
+  configItems?: ConfigItem[];
+  partyMappings?: PartyNameMapping[];
+  initialLane?: "sales" | "tally";
   onImportDone: () => Promise<void>;
   onOpenInstituteLedger: (instituteId: string) => void;
+  onNavigateTallyTab?: () => void;
   onSeedSampleData?: () => Promise<void>;
   seeding?: boolean;
 }
 
-type CrmFieldKey =
-  | "invoice_date"
-  | "invoice_no"
-  | "division"
-  | "institute"
-  | "doctor"
-  | "case_type"
-  | "sales_rep"
-  | "product"
-  | "manufacturer"
-  | "qty"
-  | "amount"
-  | "cr_note"
-  | "total_amount"
-  | "paid_amount"
-  | "due_amount"
-  | "payment_mode"
-  | "payment_date";
-
-const FIELD_DEFS: { key: CrmFieldKey; label: string; aliases: string[] }[] = [
-  { key: "invoice_date", label: "Date", aliases: ["date", "invoicedate", "billdate", "saledate"] },
-  { key: "invoice_no", label: "Invoice No", aliases: ["invoiceno", "invno", "billno", "invoice", "invoicenumber"] },
-  { key: "division", label: "Division", aliases: ["division", "div", "segment"] },
-  { key: "institute", label: "Institute", aliases: ["institute", "hospital", "institutehospital", "party", "partyname", "customer"] },
-  { key: "doctor", label: "Dr Name", aliases: ["drname", "doctor", "doctorname", "surgeon", "dr"] },
-  { key: "case_type", label: "Case Type", aliases: ["casetype", "case", "procedure", "surgery"] },
-  { key: "sales_rep", label: "PERSON (Sales Rep)", aliases: ["person", "salesrep", "salesperson", "rep", "executive", "staff"] },
-  { key: "product", label: "Product", aliases: ["product", "productname", "item", "itemname", "description", "particulars"] },
-  { key: "manufacturer", label: "Manufacturer", aliases: ["manufacturer", "brand", "company", "make", "mfr"] },
-  { key: "qty", label: "QTY", aliases: ["qty", "quantity", "units", "pcs"] },
-  { key: "amount", label: "Amount", aliases: ["amount", "baseamount", "basicamount", "value", "lineamount", "taxablevalue"] },
-  { key: "cr_note", label: "Cr Note", aliases: ["crnote", "creditnote", "cn", "credit"] },
-  { key: "total_amount", label: "Total Amount", aliases: ["totalamount", "nettotal", "netamount", "total", "grandtotal", "invoiceamount"] },
-  { key: "paid_amount", label: "PAID", aliases: ["paid", "paidamount", "received", "collected", "paymentreceived"] },
-  { key: "due_amount", label: "DUE", aliases: ["due", "pendingdue", "balance", "outstanding", "dueamount"] },
-  { key: "payment_mode", label: "Mode", aliases: ["mode", "paymentmode", "paymode"] },
-  { key: "payment_date", label: "Payment Date", aliases: ["paymentdate", "paiddate", "recddate"] },
-];
-
-interface ExtractedItem {
-  id: string;
-  product_name: string;
-  manufacturer: string;
-  qty: number;
-  amount: number;
-}
-
-interface ExtractedInvoice {
-  id: string;
-  invoice_no: string;
-  invoice_date: string;
-  financial_month: string;
-  division: DivisionName;
-  institute_name: string;
-  doctor_name: string;
-  case_type: string;
-  sales_rep: string;
-  cr_note: number;
-  paid_amount: number;
-  payment_mode: PaymentMode;
-  payment_date: string | null;
-  items: ExtractedItem[];
-}
-
-function normalizeHeader(h: string): string {
-  return h.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function parseExcelDate(val: unknown): string {
-  if (val === null || val === undefined || val === "") return "";
-  if (val instanceof Date && !Number.isNaN(val.getTime())) {
-    return val.toISOString().slice(0, 10);
-  }
-  if (typeof val === "number") {
-    const parsed = XLSX.SSF.parse_date_code(val);
-    if (parsed) {
-      return `${parsed.y}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
-    }
-  }
-  const s = String(val).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const dmy = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
-  if (dmy) {
-    const yr = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
-    return `${yr}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
-  }
-  // Handle "15-Oct-2026" or "15 Oct 26"
-  const monthNames: Record<string, string> = {
-    jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
-    jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
-  };
-  const dMonY = s.match(/^(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s/-]+(\d{2,4})$/);
-  if (dMonY) {
-    const mon = monthNames[dMonY[2].slice(0, 3).toLowerCase()];
-    if (mon) {
-      const yr = dMonY[3].length === 2 ? `20${dMonY[3]}` : dMonY[3];
-      return `${yr}-${mon}-${dMonY[1].padStart(2, "0")}`;
-    }
-  }
-  return "";
-}
-
-function parseNum(val: unknown): number {
-  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
-  const cleaned = String(val ?? "").replace(/[₹,\s]/g, "");
-  if (!cleaned || cleaned === "-" || cleaned === "—") return 0;
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : 0;
-}
-
 export function ImportExportView({
   invoices,
+  configItems = [],
+  partyMappings = [],
+  initialLane = "sales",
   onImportDone,
   onOpenInstituteLedger,
+  onNavigateTallyTab,
   onSeedSampleData,
   seeding = false,
 }: ImportExportViewProps) {
+  const [lane, setLane] = useState<"sales" | "tally">(initialLane);
+  useEffect(() => {
+    setLane(initialLane);
+  }, [initialLane]);
   const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>("");
@@ -168,6 +83,7 @@ export function ImportExportView({
   const [rawHeaders, setRawHeaders] = useState<string[]>([]);
   const [rawSheetRows, setRawSheetRows] = useState<Record<string, unknown>[]>([]);
   const [columnMap, setColumnMap] = useState<Record<CrmFieldKey, string>>({} as Record<CrmFieldKey, string>);
+  const [tabSummaries, setTabSummaries] = useState<TabExtractionSummary[]>([]);
   const [extractedInvoices, setExtractedInvoices] = useState<ExtractedInvoice[]>([]);
   const [expandedPreviewIds, setExpandedPreviewIds] = useState<Set<string>>(new Set());
 
@@ -190,175 +106,71 @@ export function ImportExportView({
     [invoices]
   );
 
-  // Extract raw sheet headers & auto-detect column mapping whenever sheet changes
+  // Extract raw headers / rows when workbook or selectedSheet changes
   useEffect(() => {
     if (!workbook || !selectedSheet) {
       setRawHeaders([]);
       setRawSheetRows([]);
-      return;
-    }
-    const sheet = workbook.Sheets[selectedSheet];
-    if (!sheet) return;
-    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-    const headerSet = new Set<string>();
-    for (const r of rows) {
-      for (const k of Object.keys(r)) {
-        if (!k.startsWith("__EMPTY")) headerSet.add(k);
-      }
-    }
-    const headers = Array.from(headerSet);
-    setRawHeaders(headers);
-    setRawSheetRows(rows);
-
-    const detected = {} as Record<CrmFieldKey, string>;
-    for (const def of FIELD_DEFS) {
-      const match =
-        headers.find((h) => def.aliases.includes(normalizeHeader(h))) ||
-        headers.find((h) => def.aliases.some((a) => normalizeHeader(h).includes(a) && a.length >= 4)) ||
-        "";
-      detected[def.key] = match;
-    }
-    setColumnMap(detected);
-  }, [workbook, selectedSheet]);
-
-  // Smart extraction & multi-item continuation grouping whenever mapping or rows change
-  useEffect(() => {
-    if (rawSheetRows.length === 0) {
+      setTabSummaries([]);
       setExtractedInvoices([]);
       return;
     }
 
-    const getCell = (row: Record<string, unknown>, field: CrmFieldKey): unknown => {
-      const col = columnMap[field];
-      return col ? row[col] : "";
-    };
+    if (selectedSheet === ALL_MONTHLY_TABS_VALUE) {
+      setShowColumnMapper(false);
+      setRawHeaders([]);
+      setRawSheetRows([]);
+      const { invoices: allInvoices, tabSummaries: summaries } = extractWorkbookAllMonthlyTabs(
+        workbook,
+        defaultDivision
+      );
+      setTabSummaries(summaries);
+      setExtractedInvoices(allInvoices);
+      return;
+    }
 
-    const groups: ExtractedInvoice[] = [];
-    const byInvNo = new Map<string, ExtractedInvoice>();
+    const sheet = workbook.Sheets[selectedSheet];
+    if (!sheet) return;
+    const { headers, rows } = parseSheetWithAutoHeader(sheet);
+    setRawHeaders(headers);
+    setRawSheetRows(rows);
+    setColumnMap(autoDetectColumnMap(headers));
+  }, [workbook, selectedSheet, defaultDivision]);
 
-    let lastDate = new Date().toISOString().slice(0, 10);
-    let lastInstitute = "Apollo Hospital";
-    let lastDoctor = "Dr S Pal";
-    let lastCaseType = "ACL";
-    let lastSalesRep = "Rahul Sen";
+  // Single-sheet extraction when mapping or rows change
+  useEffect(() => {
+    if (!workbook || !selectedSheet || selectedSheet === ALL_MONTHLY_TABS_VALUE) return;
+    if (rawSheetRows.length === 0) {
+      setExtractedInvoices([]);
+      setTabSummaries([
+        {
+          tabName: selectedSheet,
+          isMonthly: isMonthlySheetName(selectedSheet),
+          invoiceCount: 0,
+          itemCount: 0,
+          status: "empty",
+        },
+      ]);
+      return;
+    }
 
-    rawSheetRows.forEach((row, idx) => {
-      const prodRaw = String(getCell(row, "product") ?? "").trim();
-      if (!prodRaw || /^(total|grand\s*total|sub\s*total)$/i.test(prodRaw)) return;
-
-      const invNoRaw = String(getCell(row, "invoice_no") ?? "").trim();
-      const parsedDate = parseExcelDate(getCell(row, "invoice_date"));
-      const instRaw = String(getCell(row, "institute") ?? "").trim();
-      const docRaw = String(getCell(row, "doctor") ?? "").trim();
-      const caseRaw = String(getCell(row, "case_type") ?? "").trim();
-      const repRaw = String(getCell(row, "sales_rep") ?? "").trim();
-      const divRaw = String(getCell(row, "division") ?? "").trim();
-
-      const canonProduct = canonicalizeName("product", prodRaw);
-      const mfrRaw = String(getCell(row, "manufacturer") ?? "").trim();
-      const canonMfr = canonicalizeName("manufacturer", mfrRaw || "Smith & Nephew");
-      const qty = Math.max(1, parseNum(getCell(row, "qty")) || 1);
-      const rawAmount = parseNum(getCell(row, "amount"));
-      const rawTotal = parseNum(getCell(row, "total_amount"));
-      const rawCrNote = Math.max(0, parseNum(getCell(row, "cr_note")));
-      const rawPaid = Math.max(0, parseNum(getCell(row, "paid_amount")));
-      const rawDue = parseNum(getCell(row, "due_amount"));
-      const payModeRaw = String(getCell(row, "payment_mode") ?? "").trim();
-      const payDate = parseExcelDate(getCell(row, "payment_date"));
-
-      const lineAmount = rawAmount > 0 ? rawAmount : rawTotal > 0 ? rawTotal + rawCrNote : 0;
-      const derivedPaid =
-        rawPaid > 0
-          ? rawPaid
-          : rawTotal > 0 && rawDue > 0 && rawDue <= rawTotal
-          ? Math.max(0, rawTotal - rawDue)
-          : 0;
-
-      const hasHeader = Boolean(invNoRaw || parsedDate || instRaw);
-
-      if (invNoRaw && byInvNo.has(invNoRaw.toLowerCase())) {
-        const target = byInvNo.get(invNoRaw.toLowerCase())!;
-        target.items.push({
-          id: `item-${idx}`,
-          product_name: canonProduct,
-          manufacturer: canonMfr,
-          qty,
-          amount: lineAmount,
-        });
-        target.cr_note += rawCrNote;
-        target.paid_amount += derivedPaid;
-        return;
-      }
-
-      if (!hasHeader && groups.length > 0) {
-        const prev = groups[groups.length - 1];
-        prev.items.push({
-          id: `item-${idx}`,
-          product_name: canonProduct,
-          manufacturer: canonMfr,
-          qty,
-          amount: lineAmount,
-        });
-        prev.cr_note += rawCrNote;
-        prev.paid_amount += derivedPaid;
-        return;
-      }
-
-      const invoiceDate = parsedDate || lastDate;
-      const instituteName = canonicalizeName("institute", instRaw || lastInstitute);
-      const doctorName = canonicalizeName("doctor", docRaw || lastDoctor);
-      const caseType = canonicalizeName("case_type", caseRaw || lastCaseType);
-      const salesRep = canonicalizeName("sales_rep", repRaw || lastSalesRep);
-
-      lastDate = invoiceDate;
-      lastInstitute = instituteName;
-      lastDoctor = doctorName;
-      lastCaseType = caseType;
-      lastSalesRep = salesRep;
-
-      const { financialMonth } = deriveFinancialMonth(invoiceDate);
-      const division = inferDivision({
-        explicitDivision: divRaw,
-        manufacturer: canonMfr,
-        product: canonProduct,
-        caseType,
-        fallback: defaultDivision,
-      });
-
-      const finalInvNo =
-        invNoRaw || `RAW/${invoiceDate.slice(0, 7)}/${String(groups.length + 1).padStart(3, "0")}`;
-
-      const grp: ExtractedInvoice = {
-        id: `grp-${idx}-${finalInvNo}`,
-        invoice_no: finalInvNo,
-        invoice_date: invoiceDate,
-        financial_month: financialMonth,
-        division,
-        institute_name: instituteName,
-        doctor_name: doctorName,
-        case_type: caseType,
-        sales_rep: salesRep,
-        cr_note: rawCrNote,
-        paid_amount: derivedPaid,
-        payment_mode: normalizePaymentMode(payModeRaw),
-        payment_date: payDate || (derivedPaid > 0 ? invoiceDate : null),
-        items: [
-          {
-            id: `item-${idx}`,
-            product_name: canonProduct,
-            manufacturer: canonMfr,
-            qty,
-            amount: lineAmount,
-          },
-        ],
-      };
-
-      groups.push(grp);
-      byInvNo.set(finalInvNo.toLowerCase(), grp);
-    });
-
-    setExtractedInvoices(groups);
-  }, [rawSheetRows, columnMap, defaultDivision]);
+    const grouped = extractGroupedInvoicesFromSheet(
+      rawSheetRows,
+      columnMap,
+      defaultDivision,
+      selectedSheet
+    );
+    setExtractedInvoices(grouped);
+    setTabSummaries([
+      {
+        tabName: selectedSheet,
+        isMonthly: isMonthlySheetName(selectedSheet),
+        invoiceCount: grouped.length,
+        itemCount: grouped.reduce((s, inv) => s + inv.items.length, 0),
+        status: grouped.length > 0 ? "extracted" : "empty",
+      },
+    ]);
+  }, [workbook, selectedSheet, rawSheetRows, columnMap, defaultDivision]);
 
   const previewStats = useMemo(() => {
     let totalItems = 0;
@@ -403,7 +215,13 @@ export function ImportExportView({
       const wb = XLSX.read(buf, { type: "array" });
       setWorkbook(wb);
       setSheetNames(wb.SheetNames);
-      setSelectedSheet(wb.SheetNames[0] ?? "");
+
+      const monthlyTabs = wb.SheetNames.filter(isMonthlySheetName);
+      if (wb.SheetNames.length > 1 && monthlyTabs.length > 0) {
+        setSelectedSheet(ALL_MONTHLY_TABS_VALUE);
+      } else {
+        setSelectedSheet(wb.SheetNames[0] ?? "");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not parse Excel/CSV file");
     }
@@ -413,7 +231,7 @@ export function ImportExportView({
     const templateRows = [
       {
         Date: "2026-10-14",
-        "Invoice No": "EMS/26-27/101",
+        "Invoice No": "EMS/00001/26-27",
         Institute: "Amri Dhakuria",
         "Dr Name": "Dr. S. Pal",
         "Case Type": "REGENETEN",
@@ -448,7 +266,7 @@ export function ImportExportView({
     ];
     const ws = XLSX.utils.json_to_sheet(templateRows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "October 2026");
+    XLSX.utils.book_append_sheet(wb, ws, "Oct 26");
     XLSX.writeFile(wb, "NEW_DAILY_SALE_EMSURG_Template.xlsx");
   };
 
@@ -603,6 +421,10 @@ export function ImportExportView({
     );
   };
 
+  const hasMultiTabs = sheetNames.length > 1;
+  const extractedTabs = tabSummaries.filter((t) => t.status === "extracted");
+  const skippedTabs = tabSummaries.filter((t) => t.status !== "extracted");
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -612,7 +434,7 @@ export function ImportExportView({
             Upload Daily Raw Sheet & Export Center
           </h1>
           <p className="text-sm text-slate-500">
-            Smart extractor for daily sales sheets (<code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">NEW DAILY SALE - EMSURG.xlsx</code>) with continuation grouping, normalization & idempotent Supabase sync
+            Smart extractor for daily sales sheets (<code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">NEW DAILY SALE - EMSURG.xlsx</code>) with multi-tab detection, continuation grouping & idempotent Supabase sync
           </p>
         </div>
 
@@ -629,7 +451,40 @@ export function ImportExportView({
         )}
       </div>
 
-      {/* Daily Raw Sheet Uploader & Smart Extractor */}
+      {/* 2-Lane Uploader Switcher */}
+      <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setLane("sales")}
+          className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            lane === "sales" ? "bg-teal-600 text-white shadow-2xs" : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          Lane A: Daily Sales Raw Sheet (.xlsx / .csv)
+        </button>
+        <button
+          type="button"
+          onClick={() => setLane("tally")}
+          className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            lane === "tally" ? "bg-sky-600 text-white shadow-2xs" : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          Lane B: Tally Debtors Excel (Opening / Debit / Credit / Closing)
+        </button>
+      </div>
+
+      {lane === "tally" && (
+        <TallyUploaderLane
+          invoices={invoices}
+          configItems={configItems}
+          partyMappings={partyMappings}
+          onImportDone={onImportDone}
+          onNavigateTallyTab={onNavigateTallyTab}
+        />
+      )}
+
+      {/* Lane A: Daily Raw Sheet Uploader & Smart Extractor */}
+      {lane === "sales" && (
       <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-5 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -638,7 +493,7 @@ export function ImportExportView({
               Upload Daily Raw Sheet (.xlsx, .xls, .csv)
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Auto-maps Date, Product, Institute, QTY, Invoice No, Amount, Cr Note, Total Amount, PAID, DUE, Mode, Manufacturer, Dr Name, Case Type & PERSON. Forward-fills continuation rows & auto-tags Division.
+              Auto-processes all monthly tabs at once (Apr 26 – Nov 26, etc.) and appends blank-Invoice-No continuation rows directly onto their parent surgical invoice.
             </p>
           </div>
           <button
@@ -651,7 +506,7 @@ export function ImportExportView({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-          <div className="md:col-span-6">
+          <div className="md:col-span-5">
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Select Raw Daily Sales File (.xlsx / .xls / .csv)
             </label>
@@ -662,7 +517,7 @@ export function ImportExportView({
                   {fileName ? `Loaded: ${fileName}` : "Click to upload NEW DAILY SALE - EMSURG.xlsx or monthly CSV"}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Multi-tab Excel workbooks supported • Review & edit extracted invoices before committing
+                  All monthly tabs auto-detected • Review & edit extracted invoices before committing
                 </div>
               </div>
               <input
@@ -674,7 +529,7 @@ export function ImportExportView({
             </label>
           </div>
 
-          <div className="md:col-span-3 space-y-2">
+          <div className="md:col-span-4 space-y-2">
             {sheetNames.length > 0 && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Excel Sheet Tab</label>
@@ -683,6 +538,11 @@ export function ImportExportView({
                   onChange={(e) => setSelectedSheet(e.target.value)}
                   className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
                 >
+                  {hasMultiTabs && (
+                    <option value={ALL_MONTHLY_TABS_VALUE}>
+                      All Monthly Tabs (Auto-Detect Apr–Nov / All Months)
+                    </option>
+                  )}
                   {sheetNames.map((s) => (
                     <option key={s} value={s}>
                       {s}
@@ -741,8 +601,40 @@ export function ImportExportView({
           </div>
         </div>
 
-        {/* Column Mapper Drawer */}
-        {rawHeaders.length > 0 && (
+        {/* Per-Month Tab Summary Badges */}
+        {tabSummaries.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-700">
+                Workbook Tab Extraction Summary ({extractedTabs.length} active month{extractedTabs.length === 1 ? "" : "s"} extracted)
+              </div>
+              {skippedTabs.length > 0 && (
+                <div className="text-[11px] text-slate-500">
+                  Skipped {skippedTabs.length} empty/scratch tab{skippedTabs.length === 1 ? "" : "s"}:{" "}
+                  {skippedTabs.map((t) => t.tabName).join(", ")}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {extractedTabs.map((t) => (
+                <button
+                  key={t.tabName}
+                  type="button"
+                  onClick={() => setSelectedSheet(t.tabName)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-teal-200 hover:border-teal-500 text-xs font-semibold text-slate-800 shadow-2xs cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-teal-600" />
+                  <span>{t.tabName}:</span>
+                  <span className="text-teal-700 font-bold tabular-nums">{t.invoiceCount} inv</span>
+                  <span className="text-slate-400 text-[11px] tabular-nums">({t.itemCount} items)</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Single-Tab Column Mapper Drawer */}
+        {selectedSheet !== ALL_MONTHLY_TABS_VALUE && rawHeaders.length > 0 && (
           <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold text-slate-700 flex items-center gap-2">
@@ -810,7 +702,8 @@ export function ImportExportView({
             </div>
             {importResult.createdConfigs.length > 0 && (
               <div className="text-emerald-800">
-                Auto-registered {importResult.createdConfigs.length} new master config entries into <code className="bg-emerald-100 px-1 rounded">config_items</code>.
+                Auto-registered {importResult.createdConfigs.length} new master config entries into{" "}
+                <code className="bg-emerald-100 px-1 rounded">config_items</code>.
               </div>
             )}
             {importResult.errors.length > 0 && (
@@ -892,7 +785,7 @@ export function ImportExportView({
                   <tr>
                     <th className="py-2.5 px-2 w-7" />
                     <th className="py-2.5 px-2">Status</th>
-                    <th className="py-2.5 px-2">Date</th>
+                    <th className="py-2.5 px-2">Date / Tab</th>
                     <th className="py-2.5 px-2">Invoice No</th>
                     <th className="py-2.5 px-2">Division</th>
                     <th className="py-2.5 px-2">Institute</th>
@@ -949,14 +842,16 @@ export function ImportExportView({
                               onChange={(e) => updatePreviewInvoice(inv.id, { invoice_date: e.target.value })}
                               className="h-7 px-1.5 rounded border border-slate-200 text-[11px] bg-white"
                             />
-                            <div className="text-[10px] text-slate-400 mt-0.5">{inv.financial_month}</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              {inv.financial_month} • <span className="text-teal-700 font-medium">{inv.source_tab}</span>
+                            </div>
                           </td>
                           <td className="py-2 px-2">
                             <input
                               type="text"
                               value={inv.invoice_no}
                               onChange={(e) => updatePreviewInvoice(inv.id, { invoice_no: e.target.value })}
-                              className="w-28 h-7 px-1.5 rounded border border-slate-200 text-[11px] font-semibold bg-white"
+                              className="w-32 h-7 px-1.5 rounded border border-slate-200 text-[11px] font-semibold bg-white"
                             />
                           </td>
                           <td className="py-2 px-2">
@@ -1148,6 +1043,7 @@ export function ImportExportView({
           </div>
         )}
       </div>
+      )}
 
       {/* Report Export Center */}
       <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-2xs space-y-4">

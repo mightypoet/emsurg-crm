@@ -26,6 +26,8 @@ const STARTER_PROMPTS = [
   "Top 10 institutes by pending dues",
   "How many doctors performed REGENETEN or ANKLE cases and in what quantity?",
   "Top 20 doctors in Arthroscopy by sales value",
+  "Show zone-wise closing dues from Tally as a pie chart",
+  "Which parties have the biggest mismatch between Tally and Daily Sales?",
 ];
 
 interface AiAnalyticsDrawerProps {

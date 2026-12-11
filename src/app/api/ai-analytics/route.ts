@@ -4,7 +4,7 @@ import {
   interpretQuestionWithGemini,
   parseQuestionDeterministically,
 } from "@/lib/aiAnalytics";
-import { listConfigItems, listInvoices } from "@/lib/queries";
+import { listConfigItems, listInvoices, listTallyLedgers } from "@/lib/queries";
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,21 +18,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please enter a question for EMSURG AI." }, { status: 400 });
     }
 
-    const [invoices, configItems] = await Promise.all([
+    const [invoices, configItems, tallyLedgers] = await Promise.all([
       listInvoices(),
       listConfigItems(undefined, false),
+      listTallyLedgers(),
     ]);
 
     const geminiIntent = await interpretQuestionWithGemini(
       question,
       body.history ?? [],
       invoices,
-      configItems
+      configItems,
+      tallyLedgers
     );
 
     const intent = geminiIntent ?? parseQuestionDeterministically(question, invoices, configItems);
     const engine = geminiIntent ? "gemini" : "deterministic";
-    const result = executeAnalyticsIntent(invoices, intent, engine);
+    const result = executeAnalyticsIntent(invoices, intent, engine, tallyLedgers);
 
     return NextResponse.json(result);
   } catch (err) {

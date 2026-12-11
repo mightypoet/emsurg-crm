@@ -1,6 +1,6 @@
 import { deriveFinancialMonth } from "./format";
 import { canonicalizeName, inferDivision, normalizePaymentMode } from "./normalize";
-import { ensureSeeded, getSeedMetaMap } from "./seed";
+import { getSeedMetaMap } from "./seed";
 import { supabase } from "./supabase";
 import {
   ConfigCategory,
@@ -10,7 +10,9 @@ import {
   InvoiceItemRecord,
   InvoicePaymentRecord,
   InvoiceRecord,
+  PartyNameMapping,
   PaymentMode,
+  TallyDebtorLedger,
 } from "./types";
 
 interface DbConfigRow {
@@ -118,7 +120,6 @@ export async function listConfigItems(
   category?: ConfigCategory,
   includeInactive = false
 ): Promise<ConfigItem[]> {
-  await ensureSeeded();
   let query = supabase
     .from("config_items")
     .select("id, category, name, normalized_name, is_archived, created_at")
@@ -283,8 +284,6 @@ export async function listInvoices(filters?: {
   doctorName?: string;
   search?: string;
 }): Promise<InvoiceRecord[]> {
-  await ensureSeeded();
-
   let invQuery = supabase
     .from("invoices")
     .select("*")
@@ -717,6 +716,7 @@ export function groupRawRowsToInvoices(
 ): GroupedImportInvoice[] {
   const groups: GroupedImportInvoice[] = [];
   const byInvoiceNo = new Map<string, GroupedImportInvoice>();
+  let activeParent: GroupedImportInvoice | null = null;
 
   let lastDate = "2026-04-01";
   let lastInstitute = "Apollo Hospital";
@@ -730,12 +730,25 @@ export function groupRawRowsToInvoices(
     if (!prodRaw || /^(total|grand total|sub\s*total)$/i.test(prodRaw)) continue;
 
     const invNoRaw = r.invoice_no?.trim() || "";
-    const hasExplicitHeader = Boolean(invNoRaw || r.institute?.trim() || r.invoice_date?.trim());
-
     const canonProduct = canonicalizeName("product", prodRaw);
     const canonMfr = canonicalizeName("manufacturer", r.manufacturer || "Smith & Nephew");
     const qty = Math.max(1, Number(r.qty || 1));
     const amount = Math.max(0, Number(r.amount || 0));
+    const crNote = Math.max(0, Number(r.cr_note || 0));
+    const paidAmount = Math.max(0, Number(r.paid_amount || 0));
+
+    // Continuation row (blank Invoice No) belongs to the previous row's parent invoice
+    if (!invNoRaw && activeParent) {
+      activeParent.items.push({
+        product_name: canonProduct,
+        manufacturer: canonMfr,
+        qty,
+        amount,
+      });
+      if (crNote > 0) activeParent.cr_note += crNote;
+      if (paidAmount > 0) activeParent.paid_amount += paidAmount;
+      continue;
+    }
 
     if (invNoRaw && byInvoiceNo.has(invNoRaw.toLowerCase())) {
       const target = byInvoiceNo.get(invNoRaw.toLowerCase())!;
@@ -745,21 +758,9 @@ export function groupRawRowsToInvoices(
         qty,
         amount,
       });
-      if (r.cr_note) target.cr_note += Math.max(0, Number(r.cr_note || 0));
-      if (r.paid_amount) target.paid_amount += Math.max(0, Number(r.paid_amount || 0));
-      continue;
-    }
-
-    if (!hasExplicitHeader && groups.length > 0) {
-      const prev = groups[groups.length - 1];
-      prev.items.push({
-        product_name: canonProduct,
-        manufacturer: canonMfr,
-        qty,
-        amount,
-      });
-      if (r.cr_note) prev.cr_note += Math.max(0, Number(r.cr_note || 0));
-      if (r.paid_amount) prev.paid_amount += Math.max(0, Number(r.paid_amount || 0));
+      if (crNote > 0) target.cr_note += crNote;
+      if (paidAmount > 0) target.paid_amount += paidAmount;
+      activeParent = target;
       continue;
     }
 
@@ -784,18 +785,18 @@ export function groupRawRowsToInvoices(
     });
 
     const paymentMode = normalizePaymentMode(r.payment_mode);
-    const generatedNo = invNoRaw || `RAW/${invDate.slice(0, 7)}/${String(groups.length + 1).padStart(3, "0")}`;
+    const invoiceNo = invNoRaw || `UNNUMBERED-${groups.length + 1}`;
 
     const grp: GroupedImportInvoice = {
-      invoice_no: generatedNo,
+      invoice_no: invoiceNo,
       invoice_date: invDate,
       division,
       institute_name: inst,
       doctor_name: doc,
       case_type: caseType,
       sales_rep: salesRep,
-      cr_note: Math.max(0, Number(r.cr_note || 0)),
-      paid_amount: Math.max(0, Number(r.paid_amount || 0)),
+      cr_note: crNote,
+      paid_amount: paidAmount,
       payment_mode: paymentMode,
       payment_date: r.payment_date?.trim() || null,
       items: [
@@ -809,7 +810,8 @@ export function groupRawRowsToInvoices(
     };
 
     groups.push(grp);
-    byInvoiceNo.set(generatedNo.toLowerCase(), grp);
+    byInvoiceNo.set(invoiceNo.toLowerCase(), grp);
+    activeParent = grp;
   }
 
   return groups;
@@ -1043,4 +1045,169 @@ export async function importSheetRows(
     autoCreateMissingConfig: options?.autoCreateMissingConfig ?? true,
     duplicateMode: options?.duplicateMode ?? "skip",
   });
+}
+
+// --- TALLY DEBTORS & RECONCILIATION QUERIES ---
+
+interface DbTallyRow {
+  id: string;
+  period_label: string;
+  zone_group: string;
+  tally_party_name: string;
+  crm_institute_name: string | null;
+  opening_balance: number | string;
+  debit_billed: number | string;
+  credit_collected: number | string;
+  closing_balance: number | string;
+  updated_at: string;
+}
+
+export async function listTallyLedgers(): Promise<TallyDebtorLedger[]> {
+  const { data, error } = await supabase
+    .from("tally_debtor_ledgers")
+    .select("*")
+    .order("zone_group", { ascending: true })
+    .order("closing_balance", { ascending: false });
+
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as DbTallyRow[]).map((r) => ({
+    id: r.id,
+    period_label: r.period_label,
+    zone_group: r.zone_group,
+    tally_party_name: r.tally_party_name,
+    crm_institute_name: r.crm_institute_name,
+    opening_balance: Number(r.opening_balance || 0),
+    debit_billed: Number(r.debit_billed || 0),
+    credit_collected: Number(r.credit_collected || 0),
+    closing_balance: Number(r.closing_balance || 0),
+    updated_at: r.updated_at,
+  }));
+}
+
+export async function listPartyMappings(): Promise<PartyNameMapping[]> {
+  const { data, error } = await supabase
+    .from("party_name_mappings")
+    .select("*")
+    .order("tally_party_name", { ascending: true });
+
+  if (error) throw new Error(error.message);
+  return (data ?? []) as PartyNameMapping[];
+}
+
+export interface TallyLedgerUpsertInput {
+  period_label: string;
+  zone_group: string;
+  tally_party_name: string;
+  crm_institute_name: string | null;
+  opening_balance: number;
+  debit_billed: number;
+  credit_collected: number;
+  closing_balance: number;
+}
+
+export async function upsertTallyLedgers(rows: TallyLedgerUpsertInput[]): Promise<{
+  upsertedCount: number;
+  mappingsSaved: number;
+}> {
+  if (rows.length === 0) return { upsertedCount: 0, mappingsSaved: 0 };
+
+  const now = new Date().toISOString();
+  // Deduplicate by unique key (period_label, zone_group, tally_party_name) in case same party appears twice
+  const deduped = new Map<string, TallyLedgerUpsertInput>();
+  for (const r of rows) {
+    const cleanParty = r.tally_party_name.trim();
+    const cleanZone = r.zone_group.trim();
+    const cleanPeriod = r.period_label.trim();
+    if (!cleanParty || !cleanZone || !cleanPeriod) continue;
+    const key = `${cleanPeriod.toLowerCase()}::${cleanZone.toLowerCase()}::${cleanParty.toLowerCase()}`;
+    const existing = deduped.get(key);
+    if (existing) {
+      existing.opening_balance += Number(r.opening_balance || 0);
+      existing.debit_billed += Number(r.debit_billed || 0);
+      existing.credit_collected += Number(r.credit_collected || 0);
+      existing.closing_balance += Number(r.closing_balance || 0);
+      if (!existing.crm_institute_name && r.crm_institute_name) {
+        existing.crm_institute_name = r.crm_institute_name;
+      }
+    } else {
+      deduped.set(key, {
+        period_label: cleanPeriod,
+        zone_group: cleanZone,
+        tally_party_name: cleanParty,
+        crm_institute_name: r.crm_institute_name?.trim() || null,
+        opening_balance: Number(r.opening_balance || 0),
+        debit_billed: Number(r.debit_billed || 0),
+        credit_collected: Number(r.credit_collected || 0),
+        closing_balance: Number(r.closing_balance || 0),
+      });
+    }
+  }
+
+  const payloads = Array.from(deduped.values()).map((r) => ({
+    ...r,
+    updated_at: now,
+  }));
+
+  const { error: upsertErr } = await supabase
+    .from("tally_debtor_ledgers")
+    .upsert(payloads, { onConflict: "period_label,zone_group,tally_party_name" });
+
+  if (upsertErr) throw new Error(upsertErr.message);
+
+  // Persist confirmed mappings in party_name_mappings
+  const mappingMap = new Map<string, { tally_party_name: string; crm_institute_name: string }>();
+  for (const r of payloads) {
+    if (r.crm_institute_name) {
+      mappingMap.set(r.tally_party_name.toLowerCase(), {
+        tally_party_name: r.tally_party_name,
+        crm_institute_name: r.crm_institute_name,
+      });
+    }
+  }
+
+  let mappingsSaved = 0;
+  if (mappingMap.size > 0) {
+    const mapPayloads = Array.from(mappingMap.values());
+    const { error: mapErr } = await supabase
+      .from("party_name_mappings")
+      .upsert(mapPayloads, { onConflict: "tally_party_name" });
+    if (mapErr) throw new Error(mapErr.message);
+    mappingsSaved = mapPayloads.length;
+  }
+
+  return { upsertedCount: payloads.length, mappingsSaved };
+}
+
+export async function savePartyMapping(
+  tallyPartyName: string,
+  crmInstituteName: string | null
+): Promise<{ tally_party_name: string; crm_institute_name: string | null }> {
+  const cleanTally = tallyPartyName.trim();
+  const cleanCrm = crmInstituteName?.trim() || null;
+  if (!cleanTally) throw new Error("Tally party name is required");
+
+  if (cleanCrm) {
+    const { error: mapErr } = await supabase
+      .from("party_name_mappings")
+      .upsert(
+        { tally_party_name: cleanTally, crm_institute_name: cleanCrm },
+        { onConflict: "tally_party_name" }
+      );
+    if (mapErr) throw new Error(mapErr.message);
+  } else {
+    const { error: delErr } = await supabase
+      .from("party_name_mappings")
+      .delete()
+      .eq("tally_party_name", cleanTally);
+    if (delErr) throw new Error(delErr.message);
+  }
+
+  const { error: updErr } = await supabase
+    .from("tally_debtor_ledgers")
+    .update({ crm_institute_name: cleanCrm, updated_at: new Date().toISOString() })
+    .eq("tally_party_name", cleanTally);
+
+  if (updErr) throw new Error(updErr.message);
+
+  return { tally_party_name: cleanTally, crm_institute_name: cleanCrm };
 }

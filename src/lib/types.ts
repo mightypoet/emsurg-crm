@@ -106,3 +106,23 @@ export interface MonthlyMetric {
   due: number;
   efficiency: number;
 }
+
+export interface TallyDebtorLedger {
+  id: string;
+  period_label: string;
+  zone_group: string;
+  tally_party_name: string;
+  crm_institute_name: string | null;
+  opening_balance: number;
+  debit_billed: number;
+  credit_collected: number;
+  closing_balance: number;
+  updated_at: string;
+}
+
+export interface PartyNameMapping {
+  id: string;
+  tally_party_name: string;
+  crm_institute_name: string;
+  created_at: string;
+}

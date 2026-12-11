@@ -15,9 +15,16 @@ import {
   X,
   Activity,
   Sparkles,
+  Landmark,
 } from "lucide-react";
 import { formatINR } from "@/lib/format";
-import { ConfigItem, DivisionName, InvoiceRecord } from "@/lib/types";
+import {
+  ConfigItem,
+  DivisionName,
+  InvoiceRecord,
+  PartyNameMapping,
+  TallyDebtorLedger,
+} from "@/lib/types";
 import { AiAnalyticsDrawer } from "./AiAnalyticsDrawer";
 import { InvoiceFormModal } from "./InvoiceFormModal";
 import { PaymentModal } from "./PaymentModal";
@@ -29,6 +36,7 @@ import { InstituteLedgerView } from "./views/InstituteLedgerView";
 import { ProductAnalyticsView } from "./views/ProductAnalyticsView";
 import { ConfigListsView } from "./views/ConfigListsView";
 import { ImportExportView } from "./views/ImportExportView";
+import { TallyReconciliationView } from "./views/TallyReconciliationView";
 
 type NavPage =
   | "executive"
@@ -37,12 +45,15 @@ type NavPage =
   | "doctors"
   | "institutes"
   | "products"
+  | "tally"
   | "config"
   | "import";
 
 interface EmsurgAppProps {
   initialInvoices: InvoiceRecord[];
   initialConfigItems: ConfigItem[];
+  initialTallyLedgers?: TallyDebtorLedger[];
+  initialPartyMappings?: PartyNameMapping[];
 }
 
 const NAV_ITEMS: { key: NavPage; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -52,14 +63,23 @@ const NAV_ITEMS: { key: NavPage; label: string; icon: React.ComponentType<{ clas
   { key: "doctors", label: "Doctor Analytics", icon: Stethoscope },
   { key: "institutes", label: "Institutes & Ledger", icon: Building2 },
   { key: "products", label: "Products & Brands", icon: PackageSearch },
+  { key: "tally", label: "Tally & Reconciliation", icon: Landmark },
   { key: "config", label: "Master Config Lists", icon: Settings2 },
-  { key: "import", label: "Upload Daily Raw Sheet", icon: FileSpreadsheet },
+  { key: "import", label: "Upload Raw Sheet & Tally", icon: FileSpreadsheet },
 ];
 
-export function EmsurgApp({ initialInvoices, initialConfigItems }: EmsurgAppProps) {
+export function EmsurgApp({
+  initialInvoices,
+  initialConfigItems,
+  initialTallyLedgers = [],
+  initialPartyMappings = [],
+}: EmsurgAppProps) {
   const [page, setPage] = useState<NavPage>("executive");
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialInvoices);
   const [configItems, setConfigItems] = useState<ConfigItem[]>(initialConfigItems);
+  const [tallyLedgers, setTallyLedgers] = useState<TallyDebtorLedger[]>(initialTallyLedgers);
+  const [partyMappings, setPartyMappings] = useState<PartyNameMapping[]>(initialPartyMappings);
+  const [importInitialLane, setImportInitialLane] = useState<"sales" | "tally">("sales");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
@@ -86,9 +106,10 @@ export function EmsurgApp({ initialInvoices, initialConfigItems }: EmsurgAppProp
   }, []);
 
   const refreshData = useCallback(async () => {
-    const [invRes, cfgRes] = await Promise.all([
+    const [invRes, cfgRes, tallyRes] = await Promise.all([
       fetch("/api/invoices", { cache: "no-store" }),
       fetch("/api/config?includeInactive=true", { cache: "no-store" }),
+      fetch("/api/tally", { cache: "no-store" }),
     ]);
     if (invRes.ok) {
       const data = await invRes.json();
@@ -97,6 +118,11 @@ export function EmsurgApp({ initialInvoices, initialConfigItems }: EmsurgAppProp
     if (cfgRes.ok) {
       const data = await cfgRes.json();
       setConfigItems(data.items);
+    }
+    if (tallyRes.ok) {
+      const data = await tallyRes.json();
+      setTallyLedgers(data.ledgers ?? []);
+      setPartyMappings(data.mappings ?? []);
     }
   }, []);
 
@@ -353,6 +379,23 @@ export function EmsurgApp({ initialInvoices, initialConfigItems }: EmsurgAppProp
 
           {page === "products" && <ProductAnalyticsView invoices={invoices} />}
 
+          {page === "tally" && (
+            <TallyReconciliationView
+              ledgers={tallyLedgers}
+              invoices={invoices}
+              configItems={configItems}
+              onRefresh={refreshData}
+              onUploadTally={() => {
+                setImportInitialLane("tally");
+                navigateToPage("import");
+              }}
+              onOpenInstituteLedger={(instId) => {
+                setSelectedInstituteId(instId);
+                navigateToPage("institutes");
+              }}
+            />
+          )}
+
           {page === "config" && (
             <ConfigListsView configItems={configItems} onRefresh={refreshData} />
           )}
@@ -360,7 +403,11 @@ export function EmsurgApp({ initialInvoices, initialConfigItems }: EmsurgAppProp
           {page === "import" && (
             <ImportExportView
               invoices={invoices}
+              configItems={configItems}
+              partyMappings={partyMappings}
+              initialLane={importInitialLane}
               onImportDone={refreshData}
+              onNavigateTallyTab={() => navigateToPage("tally")}
               onSeedSampleData={handleSeedSampleData}
               seeding={seeding}
               onOpenInstituteLedger={(instId) => {

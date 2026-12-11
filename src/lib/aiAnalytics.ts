@@ -5,7 +5,8 @@ import {
   computeProductAnalytics,
 } from "./analytics";
 import { daysBetween, DIVISIONS, formatINR, formatPercent, FY_MONTHS } from "./format";
-import { ConfigItem, DivisionName, InvoiceRecord } from "./types";
+import { formatShortZoneName } from "./tallyExtractor";
+import { ConfigItem, DivisionName, InvoiceRecord, TallyDebtorLedger } from "./types";
 
 export type AiChartType = "pie" | "donut" | "bar" | "stacked_bar" | "line";
 
@@ -57,7 +58,10 @@ export type AnalyticsGroupBy =
   | "manufacturer"
   | "sales_rep"
   | "payment_mode"
-  | "ageing";
+  | "ageing"
+  | "tally_zone"
+  | "tally_party"
+  | "tally_reconciliation";
 
 export type AnalyticsMetric =
   | "revenue"
@@ -218,7 +222,11 @@ export function parseQuestionDeterministically(
 
   // Detect groupBy
   let groupBy: AnalyticsGroupBy = "month";
-  if (/\bdivision/i.test(q)) {
+  if (/\bmismatch|\bvariance|\breconcil|\bdifference\b|\bdiscrepanc/i.test(q)) {
+    groupBy = "tally_reconciliation";
+  } else if (/\btally\b|\bzone\b|\bdialysis\b|\bclosing due|\bopening balance|\bclosing balance/i.test(q)) {
+    groupBy = /\bparty|\bparties|\bdebtor|\btop\s+\d+/i.test(q) && !/\bzone/i.test(q) ? "tally_party" : "tally_zone";
+  } else if (/\bdivision/i.test(q)) {
     groupBy = "division";
   } else if (/\bageing|\baging|\boverdue|\b90\+|90 days/i.test(q)) {
     groupBy = "ageing";
@@ -245,6 +253,8 @@ export function parseQuestionDeterministically(
   if (!explicitChart) {
     if (groupBy === "division" || groupBy === "manufacturer" || groupBy === "payment_mode") {
       chartType = "donut";
+    } else if (groupBy === "tally_zone" && metric === "pending_due") {
+      chartType = "pie";
     } else if (groupBy === "month" && metric === "efficiency") {
       chartType = "line";
     } else {
@@ -308,11 +318,292 @@ function describeScope(intent: AnalyticsIntent): string {
   return parts.length > 0 ? ` (${parts.join(" • ")})` : " (FY 2026–27)";
 }
 
-export function executeAnalyticsIntent(
+function executeTallyAnalyticsIntent(
   allInvoices: InvoiceRecord[],
+  tallyLedgers: TallyDebtorLedger[],
   intent: AnalyticsIntent,
   engine: "gemini" | "deterministic"
 ): AiAnalyticsResponse {
+  if (tallyLedgers.length === 0) {
+    return {
+      answer:
+        "No Tally debtor ledger data is currently loaded in Supabase (`tally_debtor_ledgers` is empty). Upload your Tally Group Summary workbook via Upload Raw Sheet & Tally → Lane B first.",
+      kpis: [{ label: "Tally Records", value: "0", tone: "amber" }],
+      followUps: [
+        "Show division-wise revenue split as a pie chart",
+        "Top 10 institutes by pending dues",
+      ],
+      engine,
+    };
+  }
+
+  let totOpening = 0;
+  let totDebit = 0;
+  let totCredit = 0;
+  let totClosing = 0;
+  for (const l of tallyLedgers) {
+    totOpening += l.opening_balance;
+    totDebit += l.debit_billed;
+    totCredit += l.credit_collected;
+    totClosing += l.closing_balance;
+  }
+  const collRatio = totDebit > 0 ? (totCredit / totDebit) * 100 : 0;
+
+  const tallyKpis: AiKpiCard[] = [
+    { label: "Tally Opening", value: formatINR(totOpening), subtext: `${tallyLedgers.length} ledgers`, tone: "default" },
+    { label: "Tally Billed (Debit)", value: formatINR(totDebit), subtext: "Official period billing", tone: "teal" },
+    { label: "Tally Collected (Credit)", value: formatINR(totCredit), subtext: `${formatPercent(collRatio)} of Debit`, tone: "emerald" },
+    { label: "Official Closing Due", value: formatINR(totClosing), subtext: tallyLedgers[0]?.period_label, tone: "rose" },
+  ];
+
+  if (intent.groupBy === "tally_zone") {
+    const zoneMap = new Map<
+      string,
+      { zone: string; parties: number; opening: number; debit: number; credit: number; closing: number }
+    >();
+    for (const l of tallyLedgers) {
+      const zName = formatShortZoneName(l.zone_group);
+      if (!zoneMap.has(zName)) {
+        zoneMap.set(zName, { zone: zName, parties: 0, opening: 0, debit: 0, credit: 0, closing: 0 });
+      }
+      const z = zoneMap.get(zName)!;
+      z.parties += 1;
+      z.opening += l.opening_balance;
+      z.debit += l.debit_billed;
+      z.credit += l.credit_collected;
+      z.closing += l.closing_balance;
+    }
+    const zones = Array.from(zoneMap.values()).sort((a, b) =>
+      intent.metric === "revenue"
+        ? b.debit - a.debit
+        : intent.metric === "collection"
+        ? b.credit - a.credit
+        : b.closing - a.closing
+    );
+    const topZ = zones[0];
+    const focusKey =
+      intent.metric === "revenue" ? "debit" : intent.metric === "collection" ? "credit" : "closing";
+
+    return {
+      answer: `Official Tally Sundry Debtors across ${zones.length} zones total ${formatINR(totClosing)} in closing dues (${formatINR(totDebit)} billed, ${formatINR(totCredit)} collected). ${
+        topZ ? `${topZ.zone} has the highest ${focusKey === "debit" ? "billing" : focusKey === "credit" ? "collection" : "closing due"} at ${formatINR(topZ[focusKey])}.` : ""
+      }`,
+      kpis: tallyKpis,
+      chart: {
+        type: intent.chartType,
+        title: `Tally Zone-Wise ${focusKey === "debit" ? "Billed (Debit)" : focusKey === "credit" ? "Collected (Credit)" : "Closing Dues"}`,
+        xKey: "zone",
+        valueFormat: "inr",
+        series:
+          intent.chartType === "pie" || intent.chartType === "donut"
+            ? [
+                {
+                  key: focusKey,
+                  label: focusKey === "debit" ? "Tally Debit (₹)" : focusKey === "credit" ? "Tally Credit (₹)" : "Closing Due (₹)",
+                  color: focusKey === "closing" ? "#e11d48" : "#0f766e",
+                },
+              ]
+            : [
+                { key: "debit", label: "Billed / Debit (₹)", color: "#0f766e" },
+                { key: "credit", label: "Collected / Credit (₹)", color: "#0284c7" },
+                { key: "closing", label: "Closing Due (₹)", color: "#e11d48" },
+              ],
+        data: zones.map((z) => ({
+          zone: z.zone,
+          debit: Math.round(z.debit),
+          credit: Math.round(z.credit),
+          closing: Math.round(z.closing),
+        })),
+      },
+      table: {
+        columns: [
+          { key: "zone", label: "Tally Zone", align: "left", format: "text" },
+          { key: "parties", label: "Parties", align: "right", format: "number" },
+          { key: "opening", label: "Opening (₹)", align: "right", format: "inr" },
+          { key: "debit", label: "Debit / Billed (₹)", align: "right", format: "inr" },
+          { key: "credit", label: "Credit / Coll (₹)", align: "right", format: "inr" },
+          { key: "closing", label: "Closing Due (₹)", align: "right", format: "inr" },
+          { key: "share", label: "Due Share %", align: "right", format: "percent" },
+        ],
+        rows: zones.map((z) => ({
+          zone: z.zone,
+          parties: z.parties,
+          opening: Math.round(z.opening),
+          debit: Math.round(z.debit),
+          credit: Math.round(z.credit),
+          closing: Math.round(z.closing),
+          share: Number((totClosing > 0 ? (z.closing / totClosing) * 100 : 0).toFixed(1)),
+        })),
+        totalsRow: {
+          zone: "TOTAL",
+          parties: tallyLedgers.length,
+          opening: Math.round(totOpening),
+          debit: Math.round(totDebit),
+          credit: Math.round(totCredit),
+          closing: Math.round(totClosing),
+          share: 100,
+        },
+      },
+      followUps: intent.followUps ?? [
+        "Which parties have the biggest mismatch between Tally and Daily Sales?",
+        "Top 10 Tally debtors by closing balance",
+      ],
+      engine,
+    };
+  }
+
+  if (intent.groupBy === "tally_reconciliation") {
+    const crmByInst = new Map<string, number>();
+    for (const inv of allInvoices) {
+      const k = inv.institute_name.trim().toLowerCase();
+      crmByInst.set(k, (crmByInst.get(k) ?? 0) + inv.net_total);
+    }
+
+    const reconciled = tallyLedgers
+      .map((l) => {
+        const crmBilled = l.crm_institute_name
+          ? crmByInst.get(l.crm_institute_name.trim().toLowerCase()) ?? 0
+          : 0;
+        const variance = l.debit_billed - crmBilled;
+        return {
+          party: l.tally_party_name,
+          crmInstitute: l.crm_institute_name || "Unmapped",
+          zone: formatShortZoneName(l.zone_group),
+          tallyDebit: Math.round(l.debit_billed),
+          crmBilled: Math.round(crmBilled),
+          variance: Math.round(variance),
+          absVariance: Math.abs(variance),
+          closing: Math.round(l.closing_balance),
+        };
+      })
+      .sort((a, b) => b.absVariance - a.absVariance);
+
+    const limit = intent.limit ?? 12;
+    const top = reconciled.slice(0, limit);
+    const totalCrmBilled = allInvoices.reduce((s, i) => s + i.net_total, 0);
+    const mappedCount = tallyLedgers.filter((l) => Boolean(l.crm_institute_name)).length;
+
+    return {
+      answer: `Tally vs. Daily Sales CRM Reconciliation (${mappedCount}/${tallyLedgers.length} parties mapped): Official Tally Debit is ${formatINR(totDebit)} vs. Daily Sales CRM Billed ${formatINR(totalCrmBilled)} (net difference ${formatINR(totDebit - totalCrmBilled)}). ${
+        top[0] ? `${top[0].party} has the largest absolute variance at ${formatINR(top[0].variance)}.` : ""
+      }`,
+      kpis: [
+        { label: "Tally Official Billed", value: formatINR(totDebit), tone: "teal" },
+        { label: "Daily Sales CRM Billed", value: formatINR(totalCrmBilled), tone: "emerald" },
+        { label: "Net Variance", value: formatINR(totDebit - totalCrmBilled), subtext: `${mappedCount}/${tallyLedgers.length} mapped`, tone: "amber" },
+        { label: "Tally Closing Due", value: formatINR(totClosing), tone: "rose" },
+      ],
+      chart: {
+        type: intent.chartType === "pie" || intent.chartType === "donut" ? "bar" : intent.chartType,
+        title: `Top ${top.length} Parties by Tally vs. Daily Sales Variance`,
+        xKey: "party",
+        valueFormat: "inr",
+        series: [
+          { key: "tallyDebit", label: "Tally Debit (₹)", color: "#0f766e" },
+          { key: "crmBilled", label: "CRM Billed (₹)", color: "#0284c7" },
+        ],
+        data: top.map((r) => ({
+          party: r.party.length > 20 ? r.party.slice(0, 18) + "…" : r.party,
+          tallyDebit: r.tallyDebit,
+          crmBilled: r.crmBilled,
+        })),
+      },
+      table: {
+        columns: [
+          { key: "party", label: "Tally Party", align: "left", format: "text" },
+          { key: "crmInstitute", label: "CRM Institute", align: "left", format: "text" },
+          { key: "zone", label: "Zone", align: "left", format: "text" },
+          { key: "tallyDebit", label: "Tally Debit", align: "right", format: "inr" },
+          { key: "crmBilled", label: "CRM Billed", align: "right", format: "inr" },
+          { key: "variance", label: "Variance", align: "right", format: "inr" },
+          { key: "closing", label: "Tally Closing Due", align: "right", format: "inr" },
+        ],
+        rows: top,
+      },
+      followUps: intent.followUps ?? [
+        "Show zone-wise closing dues from Tally as a pie chart",
+        "Top 10 Tally debtors by closing balance",
+      ],
+      engine,
+    };
+  }
+
+  // tally_party
+  const sortedParties = [...tallyLedgers].sort((a, b) =>
+    intent.metric === "revenue"
+      ? b.debit_billed - a.debit_billed
+      : intent.metric === "collection"
+      ? b.credit_collected - a.credit_collected
+      : b.closing_balance - a.closing_balance
+  );
+  const limit = intent.limit ?? 10;
+  const top = sortedParties.slice(0, limit);
+
+  return {
+    answer: `Top ${top.length} Tally debtor parties out of ${tallyLedgers.length} ledgers (Official Closing Due total: ${formatINR(totClosing)}). ${
+      top[0] ? `${top[0].tally_party_name} (${formatShortZoneName(top[0].zone_group)}) leads with ${formatINR(top[0].closing_balance)} closing due.` : ""
+    }`,
+    kpis: tallyKpis,
+    chart: {
+      type: intent.chartType,
+      title: `Top ${top.length} Tally Debtors by Closing Due`,
+      xKey: "party",
+      valueFormat: "inr",
+      series:
+        intent.chartType === "pie" || intent.chartType === "donut"
+          ? [{ key: "closing", label: "Closing Due (₹)", color: "#e11d48" }]
+          : [
+              { key: "closing", label: "Closing Due (₹)", color: "#e11d48" },
+              { key: "debit", label: "Tally Debit (₹)", color: "#0f766e" },
+            ],
+      data: top.map((p) => ({
+        party: p.tally_party_name.length > 20 ? p.tally_party_name.slice(0, 18) + "…" : p.tally_party_name,
+        closing: Math.round(p.closing_balance),
+        debit: Math.round(p.debit_billed),
+      })),
+    },
+    table: {
+      columns: [
+        { key: "party", label: "Tally Party", align: "left", format: "text" },
+        { key: "zone", label: "Zone", align: "left", format: "text" },
+        { key: "crmInstitute", label: "CRM Institute", align: "left", format: "text" },
+        { key: "opening", label: "Opening", align: "right", format: "inr" },
+        { key: "debit", label: "Debit", align: "right", format: "inr" },
+        { key: "credit", label: "Credit", align: "right", format: "inr" },
+        { key: "closing", label: "Closing Due", align: "right", format: "inr" },
+      ],
+      rows: top.map((p) => ({
+        party: p.tally_party_name,
+        zone: formatShortZoneName(p.zone_group),
+        crmInstitute: p.crm_institute_name || "Unmapped",
+        opening: Math.round(p.opening_balance),
+        debit: Math.round(p.debit_billed),
+        credit: Math.round(p.credit_collected),
+        closing: Math.round(p.closing_balance),
+      })),
+    },
+    followUps: intent.followUps ?? [
+      "Show zone-wise closing dues from Tally as a pie chart",
+      "Which parties have the biggest mismatch between Tally and Daily Sales?",
+    ],
+    engine,
+  };
+}
+
+export function executeAnalyticsIntent(
+  allInvoices: InvoiceRecord[],
+  intent: AnalyticsIntent,
+  engine: "gemini" | "deterministic",
+  tallyLedgers: TallyDebtorLedger[] = []
+): AiAnalyticsResponse {
+  if (
+    intent.groupBy === "tally_zone" ||
+    intent.groupBy === "tally_party" ||
+    intent.groupBy === "tally_reconciliation"
+  ) {
+    return executeTallyAnalyticsIntent(allInvoices, tallyLedgers, intent, engine);
+  }
+
   const filtered = filterInvoices(allInvoices, intent);
   const scope = describeScope(intent);
 
@@ -1168,7 +1459,8 @@ export async function interpretQuestionWithGemini(
   question: string,
   history: { role: string; text: string }[],
   invoices: InvoiceRecord[],
-  configItems: ConfigItem[]
+  configItems: ConfigItem[],
+  tallyLedgers: TallyDebtorLedger[] = []
 ): Promise<AnalyticsIntent | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
@@ -1180,12 +1472,14 @@ export async function interpretQuestionWithGemini(
     institutes: Array.from(new Set(invoices.map((i) => i.institute_name))),
     doctors: Array.from(new Set(invoices.map((i) => i.doctor_name))),
     manufacturers: Array.from(new Set(invoices.flatMap((i) => i.items.map((it) => it.manufacturer)))),
+    tallyZones: Array.from(new Set(tallyLedgers.map((t) => t.zone_group))),
+    tallyPartiesCount: tallyLedgers.length,
   };
 
-  const systemPrompt = `You are an intent router for EMSURG CRM (medical surgical sales in India, FY 2026-27).
+  const systemPrompt = `You are an intent router for EMSURG CRM (medical surgical sales in India, FY 2026-27, plus Tally Debtors & Reconciliation).
 Convert the user's analytics question into a strict JSON object matching this schema (NO prose, ONLY valid JSON):
 {
-  "groupBy": "division" | "month" | "institute" | "doctor" | "case_type" | "product" | "manufacturer" | "sales_rep" | "payment_mode" | "ageing",
+  "groupBy": "division" | "month" | "institute" | "doctor" | "case_type" | "product" | "manufacturer" | "sales_rep" | "payment_mode" | "ageing" | "tally_zone" | "tally_party" | "tally_reconciliation",
   "metric": "revenue" | "collection" | "pending_due" | "units" | "cases" | "efficiency",
   "chartType": "pie" | "donut" | "bar" | "stacked_bar" | "line",
   "division": "ALL" | "Arthroscopy" | "Bonesurg" | "NPWT",
@@ -1199,6 +1493,7 @@ Convert the user's analytics question into a strict JSON object matching this sc
   "limit": number or null,
   "followUps": ["2-3 concise suggested follow-up questions"]
 }
+Use tally_zone for Tally zone/group questions, tally_party for Tally party/debtor rankings, and tally_reconciliation for Tally vs Daily Sales mismatches/variances.
 Available catalog: ${JSON.stringify(catalog)}`;
 
   const recentHistory = history

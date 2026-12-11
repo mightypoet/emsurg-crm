@@ -1,0 +1,381 @@
+import * as XLSX from "xlsx";
+import { PartyNameMapping } from "./types";
+
+export interface ExtractedTallyRow {
+  id: string;
+  period_label: string;
+  zone_group: string;
+  tally_party_name: string;
+  crm_institute_name: string | null;
+  match_source: "saved" | "alias" | "fuzzy" | "unmapped";
+  opening_balance: number;
+  debit_billed: number;
+  credit_collected: number;
+  closing_balance: number;
+}
+
+export interface TallyZoneSummary {
+  zone_group: string;
+  shortZone: string;
+  period_label: string;
+  partyCount: number;
+  opening_balance: number;
+  debit_billed: number;
+  credit_collected: number;
+  closing_balance: number;
+}
+
+export function formatShortZoneName(zoneGroup: string): string {
+  return zoneGroup
+    .replace(/\s+in\s+charge$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const NOISE_WORDS = new Set([
+  "hospital",
+  "hospitals",
+  "medical",
+  "centre",
+  "center",
+  "research",
+  "clinic",
+  "multispeciality",
+  "multispecialty",
+  "superspecialty",
+  "superspeciality",
+  "pvt",
+  "ltd",
+  "limited",
+  "private",
+  "india",
+  "dialysis",
+  "unit",
+  "trust",
+  "foundation",
+  "institute",
+  "college",
+  "healthcare",
+  "health",
+  "care",
+  "and",
+  "the",
+  "of",
+  "for",
+  "a",
+  "dr",
+]);
+
+function normalizeCoreTokens(name: string): string[] {
+  return name
+    .toLowerCase()
+    .replace(/[.&,()'’/-]/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !NOISE_WORDS.has(t));
+}
+
+function compactAlphaNum(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+const KNOWN_TALLY_TO_CRM_ALIASES: Record<string, string[]> = {
+  "apollo gleneagles hospital": ["Apollo Hospital"],
+  "apollo multispeciality hospital": ["Apollo Hospital"],
+  "apollo multispeciality hospitals": ["Apollo Hospital"],
+  "b p poddar": ["BP Poddar", "B.P. Poddar", "B P Poddar Hospital"],
+  "b p poddar hospital": ["BP Poddar", "B.P. Poddar"],
+  "shree jain research centre dialysis": ["Shree Jain", "Shree Jain Hospital"],
+  "shree jain hospital": ["Shree Jain"],
+  "amri hospital dhakuria": ["AMRI Dhakuria"],
+  "amri hospitals dhakuria": ["AMRI Dhakuria"],
+  "amri hospitals ltd dhakuria": ["AMRI Dhakuria"],
+  "kpc medical college": ["KPC Medical"],
+  "kpc medical college hospital": ["KPC Medical"],
+  "fortis hospitals ltd": ["Fortis Hospital"],
+  "fortis hospital anandapur": ["Fortis Hospital"],
+  "calcutta medical research institute": ["CMRI"],
+  "the calcutta medical research institute": ["CMRI"],
+  "medica superspecialty hospital": ["Medica Superspecialty Hospital"],
+  "woodlands multispeciality hospital": ["Woodlands Multispeciality Hospital"],
+  "rabindranath tagore international institute": ["NH Rabindranath Tagore Hospital"],
+};
+
+export function matchTallyPartyToCrmInstitute(
+  tallyPartyName: string,
+  crmInstitutes: string[],
+  savedMappings: PartyNameMapping[]
+): { crm_institute_name: string | null; match_source: "saved" | "alias" | "fuzzy" | "unmapped" } {
+  const cleanTally = tallyPartyName.trim();
+  if (!cleanTally) return { crm_institute_name: null, match_source: "unmapped" };
+
+  // 1. Saved persistent mapping from party_name_mappings
+  const saved = savedMappings.find(
+    (m) => m.tally_party_name.trim().toLowerCase() === cleanTally.toLowerCase()
+  );
+  if (saved) {
+    return { crm_institute_name: saved.crm_institute_name, match_source: "saved" };
+  }
+
+  const instByLower = new Map(crmInstitutes.map((inst) => [inst.trim().toLowerCase(), inst]));
+  const instByCompact = new Map(crmInstitutes.map((inst) => [compactAlphaNum(inst), inst]));
+
+  // 2. Exact case-insensitive or compact alphanumeric match (e.g. "B.P.Poddar" -> "BP Poddar")
+  const exact = instByLower.get(cleanTally.toLowerCase());
+  if (exact) return { crm_institute_name: exact, match_source: "alias" };
+
+  const compactTally = compactAlphaNum(cleanTally);
+  const compactMatch = instByCompact.get(compactTally);
+  if (compactMatch) return { crm_institute_name: compactMatch, match_source: "alias" };
+
+  // 3. Known alias dictionary
+  const spacedLower = cleanTally.toLowerCase().replace(/[.&,()/-]+/g, " ").replace(/\s+/g, " ").trim();
+  const aliasCandidates = KNOWN_TALLY_TO_CRM_ALIASES[spacedLower];
+  if (aliasCandidates) {
+    for (const cand of aliasCandidates) {
+      const hit = instByLower.get(cand.toLowerCase()) || instByCompact.get(compactAlphaNum(cand));
+      if (hit) return { crm_institute_name: hit, match_source: "alias" };
+    }
+    // Even if CRM institute list doesn't yet have that canonical name, return primary canonical alias
+    return { crm_institute_name: aliasCandidates[0], match_source: "alias" };
+  }
+
+  // 4. Core-token fuzzy matching against existing CRM institutes
+  const tallyTokens = normalizeCoreTokens(cleanTally);
+  if (tallyTokens.length === 0) return { crm_institute_name: null, match_source: "unmapped" };
+
+  let bestInst: string | null = null;
+  let bestScore = 0;
+
+  for (const inst of crmInstitutes) {
+    const instTokens = normalizeCoreTokens(inst);
+    if (instTokens.length === 0) continue;
+
+    // Exact core token sequence match (e.g. "shree jain" vs "shree jain")
+    if (tallyTokens.join(" ") === instTokens.join(" ")) {
+      return { crm_institute_name: inst, match_source: "fuzzy" };
+    }
+
+    // Core compact match (e.g. "bppoddar" vs "bppoddar")
+    if (tallyTokens.join("") === instTokens.join("")) {
+      return { crm_institute_name: inst, match_source: "fuzzy" };
+    }
+
+    const instSet = new Set(instTokens);
+    const common = tallyTokens.filter((t) => instSet.has(t));
+    if (common.length === 0) continue;
+
+    const minLen = Math.min(tallyTokens.length, instTokens.length);
+    const ratio = common.length / Math.max(tallyTokens.length, instTokens.length);
+
+    // If all core tokens of the shorter name appear in the longer name and the match is distinctive
+    if (common.length === minLen && common.join("").length >= 5) {
+      const score = 0.7 + ratio * 0.3;
+      if (score > bestScore) {
+        bestScore = score;
+        bestInst = inst;
+      }
+    }
+  }
+
+  if (bestInst && bestScore >= 0.75) {
+    return { crm_institute_name: bestInst, match_source: "fuzzy" };
+  }
+
+  return { crm_institute_name: null, match_source: "unmapped" };
+}
+
+function parseTallyBalanceCell(val: unknown, adjacentDrCr?: unknown): number {
+  if (val === null || val === undefined || val === "") return 0;
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) return 0;
+    const tag = String(adjacentDrCr ?? "").trim().toLowerCase();
+    if (tag === "cr") return -Math.abs(val);
+    return val;
+  }
+
+  const raw = String(val).trim();
+  if (!raw || raw === "-" || raw === "—") return 0;
+
+  const isCr = /\bcr\b/i.test(raw) || String(adjacentDrCr ?? "").trim().toLowerCase() === "cr";
+  const cleaned = raw.replace(/\b(dr|cr)\b/gi, "").replace(/[₹,\s]/g, "");
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return 0;
+  return isCr ? -Math.abs(num) : num;
+}
+
+function parseTallyUnsignedCell(val: unknown): number {
+  if (typeof val === "number") return Number.isFinite(val) ? Math.abs(val) : 0;
+  const raw = String(val ?? "").trim();
+  if (!raw || raw === "-" || raw === "—") return 0;
+  const cleaned = raw.replace(/\b(dr|cr)\b/gi, "").replace(/[₹,\s]/g, "");
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? Math.abs(num) : 0;
+}
+
+const PERIOD_REGEX =
+  /(\d{1,2}[-/\s][A-Za-z]{3,9}[-/\s]\d{2,4}\s+to\s+\d{1,2}[-/\s][A-Za-z]{3,9}[-/\s]\d{2,4})/i;
+
+export function parseTallyWorkbook(
+  wb: XLSX.WorkBook,
+  crmInstitutes: string[],
+  savedMappings: PartyNameMapping[]
+): {
+  rows: ExtractedTallyRow[];
+  zoneSummaries: TallyZoneSummary[];
+  detectedPeriod: string;
+} {
+  const allRows: ExtractedTallyRow[] = [];
+  const zoneSummaries: TallyZoneSummary[] = [];
+  let globalPeriod = "1-Apr-26 to 31-Oct-26";
+
+  for (const sheetName of wb.SheetNames) {
+    const sheet = wb.Sheets[sheetName];
+    if (!sheet) continue;
+
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
+    if (matrix.length === 0) continue;
+
+    // 1. Extract period_label from rows 1-12
+    let sheetPeriod = "";
+    const topScan = Math.min(12, matrix.length);
+    for (let r = 0; r < topScan; r++) {
+      const lineText = (matrix[r] ?? []).map((c) => String(c ?? "").trim()).filter(Boolean).join(" ");
+      const m = lineText.match(PERIOD_REGEX);
+      if (m) {
+        sheetPeriod = m[1].replace(/\s+/g, " ").trim();
+        globalPeriod = sheetPeriod;
+        break;
+      }
+    }
+    if (!sheetPeriod) sheetPeriod = globalPeriod;
+
+    // 2. Find header row containing "Particulars" (typically rows 9-14)
+    let headerRowIdx = -1;
+    let particularsCol = -1;
+    let openingCol = -1;
+    let debitCol = -1;
+    let creditCol = -1;
+    let closingCol = -1;
+
+    const headerScanLimit = Math.min(18, matrix.length);
+    for (let r = 0; r < headerScanLimit; r++) {
+      const row = matrix[r] ?? [];
+      const idx = row.findIndex((cell) => {
+        const s = String(cell ?? "").trim().toLowerCase();
+        return s === "particulars" || s === "party name" || s === "ledger";
+      });
+      if (idx !== -1) {
+        headerRowIdx = r;
+        particularsCol = idx;
+        break;
+      }
+    }
+
+    if (headerRowIdx === -1) continue;
+
+    // Inspect headerRowIdx and headerRowIdx + 1 (Tally merged header rows)
+    const rowA = matrix[headerRowIdx] ?? [];
+    const rowB = matrix[headerRowIdx + 1] ?? [];
+    const maxCols = Math.max(rowA.length, rowB.length);
+
+    let dataStartRow = headerRowIdx + 1;
+    const rowBHasSubheaders = rowB.some((cell) => {
+      const s = String(cell ?? "").trim().toLowerCase();
+      return s === "debit" || s === "credit" || s === "dr" || s === "cr" || s.includes("balance");
+    });
+    if (rowBHasSubheaders) {
+      dataStartRow = headerRowIdx + 2;
+    }
+
+    for (let c = 0; c < maxCols; c++) {
+      const labelA = String(rowA[c] ?? "").trim().toLowerCase();
+      const labelB = rowBHasSubheaders ? String(rowB[c] ?? "").trim().toLowerCase() : "";
+      const combined = `${labelA} ${labelB}`.trim();
+
+      if (openingCol === -1 && (labelA.includes("opening") || combined.includes("opening"))) {
+        openingCol = c;
+      } else if (closingCol === -1 && (labelA.includes("closing") || combined.includes("closing"))) {
+        closingCol = c;
+      } else if (debitCol === -1 && (labelB === "debit" || labelA === "debit" || combined.includes("debit"))) {
+        debitCol = c;
+      } else if (creditCol === -1 && (labelB === "credit" || labelA === "credit" || combined.includes("credit"))) {
+        creditCol = c;
+      }
+    }
+
+    // Fallback positional detection if Tally exported Opening | Debit | Credit | Closing cleanly
+    if (debitCol === -1 || creditCol === -1 || closingCol === -1) {
+      for (let c = particularsCol + 1; c < maxCols; c++) {
+        const txt = `${String(rowA[c] ?? "")} ${String(rowB[c] ?? "")}`.toLowerCase();
+        if (openingCol === -1 && txt.includes("open")) openingCol = c;
+        else if (debitCol === -1 && txt.includes("debit")) debitCol = c;
+        else if (creditCol === -1 && txt.includes("credit")) creditCol = c;
+        else if (closingCol === -1 && txt.includes("clos")) closingCol = c;
+      }
+    }
+
+    // 3. Parse party rows
+    const zoneRows: ExtractedTallyRow[] = [];
+    for (let r = dataStartRow; r < matrix.length; r++) {
+      const row = matrix[r] ?? [];
+      const partyRaw = String(row[particularsCol] ?? "").trim();
+      if (!partyRaw) continue;
+
+      const lower = partyRaw.toLowerCase();
+      if (
+        lower === "grand total" ||
+        lower === "total" ||
+        lower === "sub total" ||
+        lower === "particulars" ||
+        lower.startsWith("total ") ||
+        lower.includes("(as per details)")
+      ) {
+        continue;
+      }
+
+      const openingVal =
+        openingCol !== -1 ? parseTallyBalanceCell(row[openingCol], row[openingCol + 1]) : 0;
+      const debitVal = debitCol !== -1 ? parseTallyUnsignedCell(row[debitCol]) : 0;
+      const creditVal = creditCol !== -1 ? parseTallyUnsignedCell(row[creditCol]) : 0;
+      const closingVal =
+        closingCol !== -1 ? parseTallyBalanceCell(row[closingCol], row[closingCol + 1]) : 0;
+
+      // Skip zero/empty decorative rows
+      if (openingVal === 0 && debitVal === 0 && creditVal === 0 && closingVal === 0) {
+        continue;
+      }
+
+      const matched = matchTallyPartyToCrmInstitute(partyRaw, crmInstitutes, savedMappings);
+
+      zoneRows.push({
+        id: `${sheetName}-${r}`,
+        period_label: sheetPeriod,
+        zone_group: sheetName.trim(),
+        tally_party_name: partyRaw,
+        crm_institute_name: matched.crm_institute_name,
+        match_source: matched.match_source,
+        opening_balance: Math.round(openingVal * 100) / 100,
+        debit_billed: Math.round(debitVal * 100) / 100,
+        credit_collected: Math.round(creditVal * 100) / 100,
+        closing_balance: Math.round(closingVal * 100) / 100,
+      });
+    }
+
+    if (zoneRows.length > 0) {
+      allRows.push(...zoneRows);
+      zoneSummaries.push({
+        zone_group: sheetName.trim(),
+        shortZone: formatShortZoneName(sheetName.trim()),
+        period_label: sheetPeriod,
+        partyCount: zoneRows.length,
+        opening_balance: zoneRows.reduce((s, x) => s + x.opening_balance, 0),
+        debit_billed: zoneRows.reduce((s, x) => s + x.debit_billed, 0),
+        credit_collected: zoneRows.reduce((s, x) => s + x.credit_collected, 0),
+        closing_balance: zoneRows.reduce((s, x) => s + x.closing_balance, 0),
+      });
+    }
+  }
+
+  return { rows: allRows, zoneSummaries, detectedPeriod: globalPeriod };
+}

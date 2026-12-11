@@ -8,6 +8,7 @@ import {
 } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export default async function HomePage() {
   const [invoices, configItems, tallyLedgers, partyMappings] = await Promise.all([

@@ -43,6 +43,7 @@ export function PaymentModal({ invoice, onClose, onSaved }: PaymentModalProps) {
     try {
       const res = await fetch(`/api/invoices/${invoice.id}/payment`, {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           amount: Number(amount || 0),

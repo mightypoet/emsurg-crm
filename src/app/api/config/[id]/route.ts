@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { deleteConfigItem, updateConfigItem } from "@/lib/queries";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await context.params;

@@ -202,6 +202,7 @@ export function TallyReconciliationView({
     try {
       const res = await fetch("/api/tally/mapping", {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tally_party_name: tallyPartyName,

@@ -145,6 +145,7 @@ export function TallyUploaderLane({
 
       const res = await fetch("/api/tally", {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rows: payload }),
       });

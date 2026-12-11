@@ -88,6 +88,7 @@ export function ImportExportView({
   const [expandedPreviewIds, setExpandedPreviewIds] = useState<Set<string>>(new Set());
 
   const [importing, setImporting] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
   const [importResult, setImportResult] = useState<{
     importedInvoices: number;
     updatedInvoices: number;
@@ -313,44 +314,82 @@ export function ImportExportView({
     if (extractedInvoices.length === 0) return;
     setImporting(true);
     setError(null);
-    try {
-      const payload = extractedInvoices.map((inv) => ({
-        invoice_no: inv.invoice_no,
-        invoice_date: inv.invoice_date,
-        division: inv.division,
-        institute_name: inv.institute_name,
-        doctor_name: inv.doctor_name,
-        case_type: inv.case_type,
-        sales_rep: inv.sales_rep,
-        cr_note: Number(inv.cr_note || 0),
-        paid_amount: Number(inv.paid_amount || 0),
-        payment_mode: inv.payment_mode,
-        payment_date: inv.payment_date,
-        items: inv.items.map((it) => ({
-          product_name: it.product_name,
-          manufacturer: it.manufacturer,
-          qty: Number(it.qty || 1),
-          amount: Number(it.amount || 0),
-        })),
-      }));
+    setImportResult(null);
 
-      const res = await fetch("/api/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          groupedInvoices: payload,
-          autoCreateMissingConfig: true,
-          duplicateMode,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Import failed");
-      setImportResult(data);
+    const BATCH_SIZE = 40;
+    const payload = extractedInvoices.map((inv) => ({
+      invoice_no: inv.invoice_no,
+      invoice_date: inv.invoice_date,
+      division: inv.division,
+      institute_name: inv.institute_name,
+      doctor_name: inv.doctor_name,
+      case_type: inv.case_type,
+      sales_rep: inv.sales_rep,
+      cr_note: Number(inv.cr_note || 0),
+      paid_amount: Number(inv.paid_amount || 0),
+      payment_mode: inv.payment_mode,
+      payment_date: inv.payment_date,
+      items: inv.items.map((it) => ({
+        product_name: it.product_name,
+        manufacturer: it.manufacturer,
+        qty: Number(it.qty || 1),
+        amount: Number(it.amount || 0),
+      })),
+    }));
+
+    const totalBatches = Math.ceil(payload.length / BATCH_SIZE);
+    const aggregated = {
+      importedInvoices: 0,
+      updatedInvoices: 0,
+      importedItems: 0,
+      skippedDuplicates: 0,
+      createdConfigs: [] as { category: string; name: string }[],
+      errors: [] as string[],
+    };
+
+    try {
+      for (let b = 0; b < totalBatches; b++) {
+        setBatchProgress({ current: b + 1, total: totalBatches });
+        const slice = payload.slice(b * BATCH_SIZE, (b + 1) * BATCH_SIZE);
+
+        const res = await fetch("/api/import", {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            groupedInvoices: slice,
+            autoCreateMissingConfig: true,
+            duplicateMode,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(`Batch ${b + 1} of ${totalBatches} failed: ${data.error || res.statusText}`);
+        }
+
+        aggregated.importedInvoices += Number(data.importedInvoices || 0);
+        aggregated.updatedInvoices += Number(data.updatedInvoices || 0);
+        aggregated.importedItems += Number(data.importedItems || 0);
+        aggregated.skippedDuplicates += Number(data.skippedDuplicates || 0);
+        if (Array.isArray(data.createdConfigs)) {
+          aggregated.createdConfigs.push(...data.createdConfigs);
+        }
+        if (Array.isArray(data.errors) && data.errors.length > 0) {
+          aggregated.errors.push(...data.errors);
+        }
+      }
+
+      setImportResult(aggregated);
       await onImportDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Import failed");
+      if (aggregated.importedInvoices > 0 || aggregated.updatedInvoices > 0) {
+        setImportResult(aggregated);
+        await onImportDone();
+      }
     } finally {
       setImporting(false);
+      setBatchProgress(null);
     }
   };
 
@@ -768,7 +807,10 @@ export function ImportExportView({
               >
                 {importing ? (
                   <>
-                    <RefreshCw className="w-4 h-4 animate-spin" /> Committing to Supabase...
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    {batchProgress
+                      ? `Saving batch ${batchProgress.current} of ${batchProgress.total}...`
+                      : "Committing to Supabase..."}
                   </>
                 ) : (
                   <>
@@ -777,6 +819,25 @@ export function ImportExportView({
                 )}
               </button>
             </div>
+
+            {importing && batchProgress && (
+              <div className="rounded-lg border border-teal-200 bg-teal-50 p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-teal-900">
+                  <span>
+                    Saving batch {batchProgress.current} of {batchProgress.total} (40 invoices/batch)...
+                  </span>
+                  <span className="tabular-nums">
+                    {Math.round((batchProgress.current / batchProgress.total) * 100)}%
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-teal-200 overflow-hidden">
+                  <div
+                    className="h-full bg-teal-600 transition-all duration-200"
+                    style={{ width: `${(batchProgress.current / batchProgress.total) * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Editable Grouped Invoices Table */}
             <div className="max-h-[460px] overflow-auto rounded-xl border border-slate-200">

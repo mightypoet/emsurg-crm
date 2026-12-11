@@ -129,7 +129,7 @@ export function EmsurgApp({
   const handleSeedSampleData = useCallback(async () => {
     setSeeding(true);
     try {
-      const res = await fetch("/api/seed", { method: "POST" });
+      const res = await fetch("/api/seed", { method: "POST", cache: "no-store" });
       if (res.ok) {
         await refreshData();
       }
@@ -163,7 +163,7 @@ export function EmsurgApp({
     if (!window.confirm(`Delete surgical invoice ${inv.invoice_no} (${inv.institute_name})?`)) {
       return;
     }
-    const res = await fetch(`/api/invoices/${inv.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/invoices/${inv.id}`, { method: "DELETE", cache: "no-store" });
     if (res.ok) {
       await refreshData();
     }

@@ -52,6 +52,7 @@ export function ConfigListsView({ configItems, onRefresh }: ConfigListsViewProps
     try {
       const res = await fetch("/api/config", {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ category: activeCategory, name: newName.trim() }),
       });
@@ -74,6 +75,7 @@ export function ConfigListsView({ configItems, onRefresh }: ConfigListsViewProps
     try {
       const res = await fetch(`/api/config/${id}`, {
         method: "PATCH",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: editName.trim() }),
       });
@@ -94,6 +96,7 @@ export function ConfigListsView({ configItems, onRefresh }: ConfigListsViewProps
     try {
       await fetch(`/api/config/${item.id}`, {
         method: "PATCH",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ is_active: item.is_active === 1 ? 0 : 1 }),
       });
@@ -107,7 +110,7 @@ export function ConfigListsView({ configItems, onRefresh }: ConfigListsViewProps
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch(`/api/config/${item.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/config/${item.id}`, { method: "DELETE", cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Delete failed");
       if (data.deactivated) {

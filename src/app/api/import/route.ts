@@ -7,6 +7,9 @@ import {
 } from "@/lib/queries";
 import { DivisionName } from "@/lib/types";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {

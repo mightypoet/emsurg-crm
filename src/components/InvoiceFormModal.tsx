@@ -220,6 +220,7 @@ export function InvoiceFormModal({
       const method = editingInvoice ? "PUT" : "POST";
       const res = await fetch(url, {
         method,
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });

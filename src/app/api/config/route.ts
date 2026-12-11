@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { createConfigItem, listConfigItems } from "@/lib/queries";
 import { ConfigCategory } from "@/lib/types";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export async function GET(req: NextRequest) {
   try {
     const category = req.nextUrl.searchParams.get("category") as ConfigCategory | null;

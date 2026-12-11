@@ -284,49 +284,74 @@ export async function listInvoices(filters?: {
   doctorName?: string;
   search?: string;
 }): Promise<InvoiceRecord[]> {
-  let invQuery = supabase
-    .from("invoices")
-    .select("*")
-    .order("invoice_date", { ascending: false })
-    .order("created_at", { ascending: false });
+  // Paginate invoices in chunks of 1000 so multi-month datasets are never truncated
+  const invoices: DbInvoiceRow[] = [];
+  let pageFrom = 0;
+  const PAGE_SIZE = 1000;
 
-  if (filters?.division && filters.division !== "ALL") {
-    invQuery = invQuery.eq("division", filters.division);
-  }
-  if (filters?.instituteName) {
-    invQuery = invQuery.eq("institute_name", filters.instituteName);
-  }
-  if (filters?.doctorName) {
-    invQuery = invQuery.eq("doctor_name", filters.doctorName);
+  while (true) {
+    let invQuery = supabase
+      .from("invoices")
+      .select("*")
+      .order("invoice_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .range(pageFrom, pageFrom + PAGE_SIZE - 1);
+
+    if (filters?.division && filters.division !== "ALL") {
+      invQuery = invQuery.eq("division", filters.division);
+    }
+    if (filters?.instituteName) {
+      invQuery = invQuery.eq("institute_name", filters.instituteName);
+    }
+    if (filters?.doctorName) {
+      invQuery = invQuery.eq("doctor_name", filters.doctorName);
+    }
+
+    const { data: pageRows, error: invErr } = await invQuery;
+    if (invErr) throw new Error(invErr.message);
+
+    const chunk = (pageRows ?? []) as DbInvoiceRow[];
+    invoices.push(...chunk);
+    if (chunk.length < PAGE_SIZE) break;
+    pageFrom += PAGE_SIZE;
   }
 
-  const { data: invRows, error: invErr } = await invQuery;
-  if (invErr) throw new Error(invErr.message);
-
-  const invoices = (invRows ?? []) as DbInvoiceRow[];
   if (invoices.length === 0) return [];
 
   const invoiceIds = invoices.map((r) => r.id);
 
-  const [itemsRes, paymentsRes] = await Promise.all([
-    supabase
-      .from("invoice_items")
-      .select("*")
-      .in("invoice_id", invoiceIds)
-      .order("created_at", { ascending: true }),
-    supabase
-      .from("invoice_payments")
-      .select("*")
-      .in("invoice_id", invoiceIds)
-      .order("payment_date", { ascending: true })
-      .order("created_at", { ascending: true }),
-  ]);
+  // Fetch invoice_items & invoice_payments in chunked ID batches (avoid URL length & 1000-row limits)
+  const itemsData: DbInvoiceItemRow[] = [];
+  const paymentsData: DbInvoicePaymentRow[] = [];
+  const ID_CHUNK = 150;
 
-  if (itemsRes.error) throw new Error(itemsRes.error.message);
-  if (paymentsRes.error) throw new Error(paymentsRes.error.message);
+  for (let i = 0; i < invoiceIds.length; i += ID_CHUNK) {
+    const idSlice = invoiceIds.slice(i, i + ID_CHUNK);
+    const [itemsRes, paymentsRes] = await Promise.all([
+      supabase
+        .from("invoice_items")
+        .select("*")
+        .in("invoice_id", idSlice)
+        .order("created_at", { ascending: true })
+        .range(0, 4999),
+      supabase
+        .from("invoice_payments")
+        .select("*")
+        .in("invoice_id", idSlice)
+        .order("payment_date", { ascending: true })
+        .order("created_at", { ascending: true })
+        .range(0, 4999),
+    ]);
+
+    if (itemsRes.error) throw new Error(itemsRes.error.message);
+    if (paymentsRes.error) throw new Error(paymentsRes.error.message);
+
+    itemsData.push(...((itemsRes.data ?? []) as DbInvoiceItemRow[]));
+    paymentsData.push(...((paymentsRes.data ?? []) as DbInvoicePaymentRow[]));
+  }
 
   const itemsByInv = new Map<string, InvoiceItemRecord[]>();
-  for (const it of (itemsRes.data ?? []) as DbInvoiceItemRow[]) {
+  for (const it of itemsData) {
     if (!itemsByInv.has(it.invoice_id)) itemsByInv.set(it.invoice_id, []);
     itemsByInv.get(it.invoice_id)!.push({
       id: it.id,
@@ -341,7 +366,7 @@ export async function listInvoices(filters?: {
   }
 
   const paymentsByInv = new Map<string, InvoicePaymentRecord[]>();
-  for (const pay of (paymentsRes.data ?? []) as DbInvoicePaymentRow[]) {
+  for (const pay of paymentsData) {
     if (!paymentsByInv.has(pay.invoice_id)) paymentsByInv.set(pay.invoice_id, []);
     paymentsByInv.get(pay.invoice_id)!.push({
       id: pay.id,
@@ -830,14 +855,61 @@ export async function importGroupedInvoices(
   const createdConfigs: { category: ConfigCategory; name: string }[] = [];
   const errors: string[] = [];
 
-  // Load existing config_items & existing invoices once
-  const [cfgRes, existingInvRes] = await Promise.all([
-    supabase.from("config_items").select("category, name, normalized_name"),
-    supabase.from("invoices").select("id, invoice_no, paid_amount"),
+  // Deduplicate incoming batch by invoice_no (case-insensitive)
+  const dedupedBatch = new Map<string, GroupedImportInvoice>();
+  for (const g of groups) {
+    const cleanNo = g.invoice_no?.trim();
+    if (!cleanNo || !g.items || g.items.length === 0) continue;
+    const key = cleanNo.toLowerCase();
+    const prev = dedupedBatch.get(key);
+    if (prev) {
+      prev.items.push(...g.items);
+      prev.cr_note = Number(prev.cr_note || 0) + Number(g.cr_note || 0);
+      prev.paid_amount = Number(prev.paid_amount || 0) + Number(g.paid_amount || 0);
+    } else {
+      dedupedBatch.set(key, {
+        ...g,
+        invoice_no: cleanNo,
+        items: [...g.items],
+      });
+    }
+  }
+
+  const batchList = Array.from(dedupedBatch.values());
+  if (batchList.length === 0) {
+    return {
+      importedInvoices: 0,
+      updatedInvoices: 0,
+      importedItems: 0,
+      skippedDuplicates: 0,
+      createdConfigs,
+      errors,
+    };
+  }
+
+  // Load existing config_items + existing invoices (paginated) in parallel
+  const [cfgRes, existingInvRows] = await Promise.all([
+    supabase.from("config_items").select("category, name, normalized_name").range(0, 4999),
+    (async () => {
+      const all: { id: string; invoice_no: string }[] = [];
+      let from = 0;
+      const step = 1000;
+      while (true) {
+        const { data, error } = await supabase
+          .from("invoices")
+          .select("id, invoice_no")
+          .range(from, from + step - 1);
+        if (error) throw new Error(error.message);
+        const rows = (data ?? []) as { id: string; invoice_no: string }[];
+        all.push(...rows);
+        if (rows.length < step) break;
+        from += step;
+      }
+      return all;
+    })(),
   ]);
 
   if (cfgRes.error) throw new Error(cfgRes.error.message);
-  if (existingInvRes.error) throw new Error(existingInvRes.error.message);
 
   const existingCfgMap = new Map<string, string>();
   for (const c of cfgRes.data ?? []) {
@@ -847,6 +919,7 @@ export async function importGroupedInvoices(
   const newConfigBatch: { category: ConfigCategory; name: string; is_archived: boolean }[] = [];
   const registerConfig = (category: ConfigCategory, rawName: string): string => {
     const canon = canonicalizeName(category, rawName);
+    if (!canon) return rawName;
     const key = `${category}::${canon.toLowerCase()}`;
     const found = existingCfgMap.get(key);
     if (found) return found;
@@ -859,9 +932,8 @@ export async function importGroupedInvoices(
   };
 
   // Normalize all incoming groups and collect missing config items
-  const normalizedGroups: GroupedImportInvoice[] = groups.map((g) => ({
+  const normalizedGroups: GroupedImportInvoice[] = batchList.map((g) => ({
     ...g,
-    invoice_no: g.invoice_no.trim(),
     institute_name: registerConfig("institute", g.institute_name),
     doctor_name: registerConfig("doctor", g.doctor_name),
     case_type: registerConfig("case_type", g.case_type),
@@ -877,155 +949,203 @@ export async function importGroupedInvoices(
 
   if (newConfigBatch.length > 0) {
     const { error: cfgInsErr } = await supabase.from("config_items").insert(newConfigBatch);
-    if (cfgInsErr) {
+    if (cfgInsErr && !cfgInsErr.message.toLowerCase().includes("duplicate")) {
       errors.push(`Config auto-registration warning: ${cfgInsErr.message}`);
     }
   }
 
-  const existingByInvNo = new Map<string, { id: string; invoice_no: string; paid_amount: number }>();
-  for (const inv of existingInvRes.data ?? []) {
+  const existingByInvNo = new Map<string, { id: string; invoice_no: string }>();
+  for (const inv of existingInvRows) {
     existingByInvNo.set(String(inv.invoice_no).trim().toLowerCase(), {
       id: inv.id,
       invoice_no: inv.invoice_no,
-      paid_amount: Number(inv.paid_amount || 0),
     });
   }
 
-  let importedInvoices = 0;
-  let updatedInvoices = 0;
-  let importedItems = 0;
+  interface PreparedInvoice {
+    existingId?: string;
+    invoice_no: string;
+    invoice_date: string;
+    financial_month: string;
+    division: DivisionName;
+    institute_name: string;
+    doctor_name: string;
+    case_type: string;
+    sales_rep: string;
+    base_amount: number;
+    cr_note: number;
+    paid_amount: number;
+    payment_mode: PaymentMode;
+    payment_date: string | null;
+    items: { product_name: string; manufacturer: string; qty: number; amount: number }[];
+  }
+
+  const toInsert: PreparedInvoice[] = [];
+  const toUpdate: PreparedInvoice[] = [];
   let skippedDuplicates = 0;
 
   for (const grp of normalizedGroups) {
-    try {
-      if (!grp.invoice_no || grp.items.length === 0) continue;
+    const { financialMonth } = deriveFinancialMonth(grp.invoice_date);
+    const baseAmount = grp.items.reduce((s, it) => s + Number(it.amount || 0), 0);
+    const crNote = Math.max(0, Number(grp.cr_note || 0));
+    const netTotal = Math.max(0, baseAmount - crNote);
+    const paidAmount = Math.min(netTotal, Math.max(0, Number(grp.paid_amount || 0)));
+    const paymentDate = paidAmount > 0 ? grp.payment_date || grp.invoice_date : grp.payment_date || null;
 
-      const { financialMonth } = deriveFinancialMonth(grp.invoice_date);
-      const baseAmount = grp.items.reduce((s, it) => s + Number(it.amount || 0), 0);
-      const crNote = Math.max(0, Number(grp.cr_note || 0));
-      const netTotal = Math.max(0, baseAmount - crNote);
-      const paidAmount = Math.min(netTotal, Math.max(0, Number(grp.paid_amount || 0)));
-      const paymentDate = paidAmount > 0 ? grp.payment_date || grp.invoice_date : grp.payment_date || null;
-
-      const existing = existingByInvNo.get(grp.invoice_no.toLowerCase());
-      if (existing) {
-        if (duplicateMode === "skip") {
-          skippedDuplicates++;
-          continue;
-        }
-
-        // Update existing invoice cleanly (idempotent upsert)
-        const { error: updErr } = await supabase
-          .from("invoices")
-          .update({
-            invoice_date: grp.invoice_date,
-            financial_month: financialMonth,
-            division: grp.division,
-            institute_name: grp.institute_name,
-            doctor_name: grp.doctor_name,
-            case_type: grp.case_type,
-            sales_rep: grp.sales_rep,
-            base_amount: baseAmount,
-            cr_note: crNote,
-            paid_amount: paidAmount,
-            payment_mode: grp.payment_mode,
-            payment_date: paymentDate,
-          })
-          .eq("id", existing.id);
-
-        if (updErr) throw new Error(updErr.message);
-
-        await supabase.from("invoice_items").delete().eq("invoice_id", existing.id);
-        const { error: itemInsErr } = await supabase.from("invoice_items").insert(
-          grp.items.map((it) => ({
-            invoice_id: existing.id,
-            product_name: it.product_name,
-            manufacturer: it.manufacturer,
-            qty: it.qty,
-            amount: it.amount,
-          }))
-        );
-        if (itemInsErr) throw new Error(itemInsErr.message);
-
-        if (Math.abs(paidAmount - existing.paid_amount) > 0.01) {
-          await supabase.from("invoice_payments").delete().eq("invoice_id", existing.id);
-          if (paidAmount > 0) {
-            await supabase.from("invoice_payments").insert({
-              invoice_id: existing.id,
-              payment_date: paymentDate || grp.invoice_date,
-              amount: paidAmount,
-              payment_mode: grp.payment_mode,
-              notes: "Updated from Daily Raw Sheet import",
-            });
-          }
-        }
-
-        updatedInvoices++;
-        importedItems += grp.items.length;
+    const existing = existingByInvNo.get(grp.invoice_no.toLowerCase());
+    if (existing) {
+      if (duplicateMode === "skip") {
+        skippedDuplicates++;
         continue;
       }
-
-      const { data: createdInv, error: invInsErr } = await supabase
-        .from("invoices")
-        .insert({
-          invoice_no: grp.invoice_no,
-          invoice_date: grp.invoice_date,
-          financial_month: financialMonth,
-          division: grp.division,
-          institute_name: grp.institute_name,
-          doctor_name: grp.doctor_name,
-          case_type: grp.case_type,
-          sales_rep: grp.sales_rep,
-          base_amount: baseAmount,
-          cr_note: crNote,
-          paid_amount: paidAmount,
-          payment_mode: grp.payment_mode,
-          payment_date: paymentDate,
-        })
-        .select("id")
-        .single();
-
-      if (invInsErr || !createdInv) throw new Error(invInsErr?.message || "Failed inserting invoice");
-
-      const invoiceId = createdInv.id as string;
-      const { error: itemInsErr } = await supabase.from("invoice_items").insert(
-        grp.items.map((it) => ({
-          invoice_id: invoiceId,
-          product_name: it.product_name,
-          manufacturer: it.manufacturer,
-          qty: it.qty,
-          amount: it.amount,
-        }))
-      );
-      if (itemInsErr) throw new Error(itemInsErr.message);
-
-      if (paidAmount > 0) {
-        await supabase.from("invoice_payments").insert({
-          invoice_id: invoiceId,
-          payment_date: paymentDate || grp.invoice_date,
-          amount: paidAmount,
-          payment_mode: grp.payment_mode,
-          notes: "Imported from Daily Raw Sheet",
-        });
-      }
-
-      existingByInvNo.set(grp.invoice_no.toLowerCase(), {
-        id: invoiceId,
-        invoice_no: grp.invoice_no,
+      toUpdate.push({
+        existingId: existing.id,
+        invoice_no: existing.invoice_no,
+        invoice_date: grp.invoice_date,
+        financial_month: financialMonth,
+        division: grp.division,
+        institute_name: grp.institute_name,
+        doctor_name: grp.doctor_name,
+        case_type: grp.case_type,
+        sales_rep: grp.sales_rep,
+        base_amount: baseAmount,
+        cr_note: crNote,
         paid_amount: paidAmount,
+        payment_mode: grp.payment_mode,
+        payment_date: paymentDate,
+        items: grp.items,
       });
+    } else {
+      toInsert.push({
+        invoice_no: grp.invoice_no,
+        invoice_date: grp.invoice_date,
+        financial_month: financialMonth,
+        division: grp.division,
+        institute_name: grp.institute_name,
+        doctor_name: grp.doctor_name,
+        case_type: grp.case_type,
+        sales_rep: grp.sales_rep,
+        base_amount: baseAmount,
+        cr_note: crNote,
+        paid_amount: paidAmount,
+        payment_mode: grp.payment_mode,
+        payment_date: paymentDate,
+        items: grp.items,
+      });
+    }
+  }
 
-      importedInvoices++;
-      importedItems += grp.items.length;
-    } catch (err) {
-      errors.push(`Invoice ${grp.invoice_no}: ${err instanceof Error ? err.message : String(err)}`);
+  const savedByInvNo = new Map<string, { id: string; prepared: PreparedInvoice }>();
+
+  // 1. Bulk upsert new invoices
+  if (toInsert.length > 0) {
+    const insertPayloads = toInsert.map(({ items: _items, existingId: _eid, ...row }) => row);
+    const { data: insertedRows, error: insErr } = await supabase
+      .from("invoices")
+      .upsert(insertPayloads, { onConflict: "invoice_no" })
+      .select("id, invoice_no");
+
+    if (insErr) {
+      throw new Error(`Bulk invoice insert failed: ${insErr.message}`);
+    }
+    const byNo = new Map(toInsert.map((p) => [p.invoice_no.toLowerCase(), p]));
+    for (const r of insertedRows ?? []) {
+      const prep = byNo.get(String(r.invoice_no).trim().toLowerCase());
+      if (prep) savedByInvNo.set(String(r.invoice_no).trim().toLowerCase(), { id: r.id, prepared: prep });
+    }
+  }
+
+  // 2. Bulk upsert updated invoices & clean old child rows
+  if (toUpdate.length > 0) {
+    const updatePayloads = toUpdate.map(({ items: _items, existingId, ...row }) => ({
+      id: existingId!,
+      ...row,
+    }));
+    const { data: updatedRows, error: updErr } = await supabase
+      .from("invoices")
+      .upsert(updatePayloads, { onConflict: "id" })
+      .select("id, invoice_no");
+
+    if (updErr) {
+      throw new Error(`Bulk invoice update failed: ${updErr.message}`);
+    }
+
+    const updateIds = toUpdate.map((u) => u.existingId!);
+    const [delItemsRes, delPayRes] = await Promise.all([
+      supabase.from("invoice_items").delete().in("invoice_id", updateIds),
+      supabase.from("invoice_payments").delete().in("invoice_id", updateIds),
+    ]);
+    if (delItemsRes.error) throw new Error(`Clearing old invoice items failed: ${delItemsRes.error.message}`);
+    if (delPayRes.error) throw new Error(`Clearing old invoice payments failed: ${delPayRes.error.message}`);
+
+    const byNo = new Map(toUpdate.map((p) => [p.invoice_no.toLowerCase(), p]));
+    for (const r of updatedRows ?? []) {
+      const prep = byNo.get(String(r.invoice_no).trim().toLowerCase());
+      if (prep) savedByInvNo.set(String(r.invoice_no).trim().toLowerCase(), { id: r.id, prepared: prep });
+    }
+  }
+
+  // 3. Bulk insert all invoice_items & invoice_payments in parallel
+  const allItemPayloads: {
+    invoice_id: string;
+    product_name: string;
+    manufacturer: string;
+    qty: number;
+    amount: number;
+  }[] = [];
+
+  const allPaymentPayloads: {
+    invoice_id: string;
+    payment_date: string;
+    amount: number;
+    payment_mode: PaymentMode;
+    notes: string;
+  }[] = [];
+
+  for (const { id, prepared } of savedByInvNo.values()) {
+    for (const it of prepared.items) {
+      allItemPayloads.push({
+        invoice_id: id,
+        product_name: it.product_name,
+        manufacturer: it.manufacturer,
+        qty: it.qty,
+        amount: it.amount,
+      });
+    }
+    if (prepared.paid_amount > 0) {
+      allPaymentPayloads.push({
+        invoice_id: id,
+        payment_date: prepared.payment_date || prepared.invoice_date,
+        amount: prepared.paid_amount,
+        payment_mode: prepared.payment_mode,
+        notes: prepared.existingId
+          ? "Updated from Daily Raw Sheet import"
+          : "Imported from Daily Raw Sheet",
+      });
+    }
+  }
+
+  const childOps: PromiseLike<{ error: { message: string } | null }>[] = [];
+  if (allItemPayloads.length > 0) {
+    childOps.push(supabase.from("invoice_items").insert(allItemPayloads));
+  }
+  if (allPaymentPayloads.length > 0) {
+    childOps.push(supabase.from("invoice_payments").insert(allPaymentPayloads));
+  }
+
+  if (childOps.length > 0) {
+    const results = await Promise.all(childOps);
+    for (const res of results) {
+      if (res.error) {
+        throw new Error(`Bulk line-items/payments insert failed: ${res.error.message}`);
+      }
     }
   }
 
   return {
-    importedInvoices,
-    updatedInvoices,
-    importedItems,
+    importedInvoices: toInsert.length,
+    updatedInvoices: toUpdate.length,
+    importedItems: allItemPayloads.length,
     skippedDuplicates,
     createdConfigs,
     errors,

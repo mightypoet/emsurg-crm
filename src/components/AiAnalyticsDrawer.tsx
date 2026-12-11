@@ -86,6 +86,7 @@ export function AiAnalyticsDrawer({ open, onClose }: AiAnalyticsDrawerProps) {
     try {
       const res = await fetch("/api/ai-analytics", {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: q, history }),
       });

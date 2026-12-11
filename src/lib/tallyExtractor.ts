@@ -274,45 +274,88 @@ export function parseTallyWorkbook(
 
     if (headerRowIdx === -1) continue;
 
-    // Inspect headerRowIdx and headerRowIdx + 1 (Tally merged header rows)
-    const rowA = matrix[headerRowIdx] ?? [];
-    const rowB = matrix[headerRowIdx + 1] ?? [];
-    const maxCols = Math.max(rowA.length, rowB.length);
-
-    let dataStartRow = headerRowIdx + 1;
-    const rowBHasSubheaders = rowB.some((cell) => {
-      const s = String(cell ?? "").trim().toLowerCase();
-      return s === "debit" || s === "credit" || s === "dr" || s === "cr" || s.includes("balance");
-    });
-    if (rowBHasSubheaders) {
-      dataStartRow = headerRowIdx + 2;
-    }
-
-    for (let c = 0; c < maxCols; c++) {
-      const labelA = String(rowA[c] ?? "").trim().toLowerCase();
-      const labelB = rowBHasSubheaders ? String(rowB[c] ?? "").trim().toLowerCase() : "";
-      const combined = `${labelA} ${labelB}`.trim();
-
-      if (openingCol === -1 && (labelA.includes("opening") || combined.includes("opening"))) {
-        openingCol = c;
-      } else if (closingCol === -1 && (labelA.includes("closing") || combined.includes("closing"))) {
-        closingCol = c;
-      } else if (debitCol === -1 && (labelB === "debit" || labelA === "debit" || combined.includes("debit"))) {
-        debitCol = c;
-      } else if (creditCol === -1 && (labelB === "credit" || labelA === "credit" || combined.includes("credit"))) {
-        creditCol = c;
+    // Inspect up to 3 header rows (headerRowIdx, +1, +2) to handle Tally 2-row & 3-row merged headers
+    // e.g. Row 10/11: "Particulars" | "Opening" | ... | "Closing"
+    //      Row 11/12: ""            | "Balance" | "Debit" | "Credit" | "Balance"
+    const headerRows: unknown[][] = [];
+    let lastHeaderRowIdx = headerRowIdx;
+    for (let r = headerRowIdx; r < Math.min(matrix.length, headerRowIdx + 3); r++) {
+      const candidate = matrix[r] ?? [];
+      if (r === headerRowIdx) {
+        headerRows.push(candidate);
+        continue;
+      }
+      const isSubHeader = candidate.some((cell) => {
+        const s = String(cell ?? "").trim().toLowerCase();
+        return (
+          s === "debit" ||
+          s === "credit" ||
+          s === "balance" ||
+          s === "opening" ||
+          s === "closing" ||
+          s === "opening balance" ||
+          s === "closing balance" ||
+          s.includes("debit") ||
+          s.includes("credit") ||
+          (s.includes("balance") && !/\d/.test(s))
+        );
+      });
+      if (isSubHeader) {
+        headerRows.push(candidate);
+        lastHeaderRowIdx = r;
+      } else {
+        break;
       }
     }
 
-    // Fallback positional detection if Tally exported Opening | Debit | Credit | Closing cleanly
-    if (debitCol === -1 || creditCol === -1 || closingCol === -1) {
+    const dataStartRow = lastHeaderRowIdx + 1;
+    const maxCols = Math.max(...headerRows.map((row) => row.length));
+
+    const cellLower = (rIdx: number, cIdx: number) =>
+      String(headerRows[rIdx]?.[cIdx] ?? "").trim().toLowerCase();
+
+    // 1. Detect Debit & Credit columns first (scanning bottom-most sub-header row upward)
+    for (let r = headerRows.length - 1; r >= 0; r--) {
       for (let c = particularsCol + 1; c < maxCols; c++) {
-        const txt = `${String(rowA[c] ?? "")} ${String(rowB[c] ?? "")}`.toLowerCase();
-        if (openingCol === -1 && txt.includes("open")) openingCol = c;
-        else if (debitCol === -1 && txt.includes("debit")) debitCol = c;
-        else if (creditCol === -1 && txt.includes("credit")) creditCol = c;
-        else if (closingCol === -1 && txt.includes("clos")) closingCol = c;
+        const s = cellLower(r, c);
+        if (debitCol === -1 && (s === "debit" || s === "dr" || s.includes("debit"))) {
+          debitCol = c;
+        } else if (creditCol === -1 && (s === "credit" || s === "cr" || s.includes("credit"))) {
+          creditCol = c;
+        }
       }
+      if (debitCol !== -1 && creditCol !== -1) break;
+    }
+
+    // 2. Detect Opening & Closing Balance columns without overlapping Debit/Credit
+    for (let c = particularsCol + 1; c < maxCols; c++) {
+      if (c === debitCol || c === creditCol) continue;
+      const combined = headerRows.map((_, r) => cellLower(r, c)).filter(Boolean).join(" ");
+      if (openingCol === -1 && combined.includes("open")) {
+        openingCol = c;
+      } else if (closingCol === -1 && combined.includes("clos")) {
+        closingCol = c;
+      }
+    }
+
+    // 3. Fallback for "Balance" sub-headers positioned left of Debit / right of Credit
+    if (openingCol === -1 || closingCol === -1) {
+      for (let c = particularsCol + 1; c < maxCols; c++) {
+        if (c === debitCol || c === creditCol) continue;
+        const combined = headerRows.map((_, r) => cellLower(r, c)).filter(Boolean).join(" ");
+        if (!combined.includes("balance")) continue;
+        if (openingCol === -1 && (debitCol === -1 || c < debitCol)) {
+          openingCol = c;
+        } else if (closingCol === -1 && (creditCol === -1 || c > creditCol)) {
+          closingCol = c;
+        }
+      }
+    }
+
+    // 4. Positional fallback for standard Tally 5-col layout (Particulars | Opening | Debit | Credit | Closing)
+    if (debitCol === -1 && creditCol === -1 && openingCol !== -1 && closingCol !== -1 && closingCol - openingCol >= 3) {
+      debitCol = openingCol + 1;
+      creditCol = openingCol + 2;
     }
 
     // 3. Parse party rows

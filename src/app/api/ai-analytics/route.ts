@@ -4,7 +4,13 @@ import {
   interpretQuestionWithGemini,
   parseQuestionDeterministically,
 } from "@/lib/aiAnalytics";
-import { listConfigItems, listInvoices, listTallyLedgers } from "@/lib/queries";
+import {
+  listConfigItems,
+  listDistributorDirectory,
+  listInvoices,
+  listPartyLedgerEntries,
+  listTallyLedgers,
+} from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -21,23 +27,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please enter a question for EMSURG AI." }, { status: 400 });
     }
 
-    const [invoices, configItems, tallyLedgers] = await Promise.all([
-      listInvoices(),
-      listConfigItems(undefined, false),
-      listTallyLedgers(),
-    ]);
+    const [invoices, configItems, tallyLedgers, distributorDirectory, partyLedgerEntries] =
+      await Promise.all([
+        listInvoices(),
+        listConfigItems(undefined, false),
+        listTallyLedgers(),
+        listDistributorDirectory(),
+        listPartyLedgerEntries(),
+      ]);
 
     const geminiIntent = await interpretQuestionWithGemini(
       question,
       body.history ?? [],
       invoices,
       configItems,
-      tallyLedgers
+      tallyLedgers,
+      distributorDirectory
     );
 
     const intent = geminiIntent ?? parseQuestionDeterministically(question, invoices, configItems);
     const engine = geminiIntent ? "gemini" : "deterministic";
-    const result = executeAnalyticsIntent(invoices, intent, engine, tallyLedgers);
+    const result = executeAnalyticsIntent(
+      invoices,
+      intent,
+      engine,
+      tallyLedgers,
+      distributorDirectory,
+      partyLedgerEntries
+    );
 
     return NextResponse.json(result);
   } catch (err) {

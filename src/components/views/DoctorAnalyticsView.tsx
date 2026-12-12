@@ -1,22 +1,24 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Eye, EyeOff, Download, Printer, Stethoscope } from "lucide-react";
-import { computeDoctorAnalytics } from "@/lib/analytics";
+import { Eye, EyeOff, Download, Printer, Stethoscope, CheckCircle2, Clock } from "lucide-react";
+import { computeDoctorAnalytics, DoctorLeaderboardRow } from "@/lib/analytics";
 import { DIVISIONS, downloadCSV, formatINR, FY_MONTHS } from "@/lib/format";
-import { ConfigItem, InvoiceRecord } from "@/lib/types";
+import { ConfigItem, DoctorPayoutStatus, InvoiceRecord } from "@/lib/types";
 
 interface DoctorAnalyticsViewProps {
   invoices: InvoiceRecord[];
   configItems: ConfigItem[];
+  onRefresh?: () => Promise<void>;
 }
 
-export function DoctorAnalyticsView({ invoices, configItems }: DoctorAnalyticsViewProps) {
+export function DoctorAnalyticsView({ invoices, configItems, onRefresh }: DoctorAnalyticsViewProps) {
   const [division, setDivision] = useState<string>("ALL");
   const [fromMonth, setFromMonth] = useState<string>("2026-04");
-  const [toMonth, setToMonth] = useState<string>("2026-10");
+  const [toMonth, setToMonth] = useState<string>("2027-03");
   const [caseType, setCaseType] = useState<string>("ALL");
   const [hideValues, setHideValues] = useState<boolean>(false);
+  const [updatingDoctorId, setUpdatingDoctorId] = useState<string | null>(null);
 
   const caseTypes = useMemo(
     () => configItems.filter((c) => c.category === "case_type" && c.is_active === 1),
@@ -47,7 +49,7 @@ export function DoctorAnalyticsView({ invoices, configItems }: DoctorAnalyticsVi
       "Primary Institute",
       "Total Cases",
       "Total Units",
-      ...(hideValues ? [] : ["Total Billed (INR)", "Collected (INR)", "Pending Due (INR)"]),
+      ...(hideValues ? [] : ["Total Billed (INR)", "Collected (INR)", "Pending Due (INR)", "Doctor Payout (INR)", "Payout Paid (INR)", "Payout Pending (INR)"]),
       ...activeMonths.map((m) => `${m.shortLabel} (Cases/Qty)`),
     ];
     const rows = doctors.map((d, idx) => [
@@ -57,10 +59,34 @@ export function DoctorAnalyticsView({ invoices, configItems }: DoctorAnalyticsVi
       d.topInstitute,
       d.casesCount,
       d.unitsSold,
-      ...(hideValues ? [] : [d.billed, d.collected, d.due]),
+      ...(hideValues ? [] : [d.billed, d.collected, d.due, d.doctorPayout, d.doctorPayoutPaid, d.doctorPayoutPending]),
       ...d.monthlyBreakdown.map((m) => `${m.cases}c / ${m.qty}u`),
     ]);
     downloadCSV(`EMSURG_Top20_Doctors_${fromMonth}_to_${toMonth}.csv`, headers, rows);
+  };
+
+  const handleTogglePayoutStatus = async (doc: DoctorLeaderboardRow) => {
+    const targetIds = doc.doctorPayoutPending > 0 ? doc.pendingPayoutInvoiceIds : doc.payoutInvoiceIds;
+    if (targetIds.length === 0) return;
+    const nextStatus: DoctorPayoutStatus = doc.doctorPayoutPending > 0 ? "paid" : "pending";
+    setUpdatingDoctorId(doc.doctorId);
+    try {
+      const res = await fetch("/api/invoices/payout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ invoiceIds: targetIds, status: nextStatus }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to update payout status");
+      }
+      await onRefresh?.();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to update payout status");
+    } finally {
+      setUpdatingDoctorId(null);
+    }
   };
 
   return (
@@ -201,6 +227,7 @@ export function DoctorAnalyticsView({ invoices, configItems }: DoctorAnalyticsVi
                 <th className="py-3 px-3 text-right">Total QTY</th>
                 {!hideValues && <th className="py-3 px-3 text-right">Billed (₹)</th>}
                 {!hideValues && <th className="py-3 px-3 text-right">Due (₹)</th>}
+                {!hideValues && <th className="py-3 px-3 text-right">Dr Payout (₹)</th>}
                 {activeMonths.map((m) => (
                   <th key={m.monthKey} className="py-3 px-2.5 text-center whitespace-nowrap">
                     {m.shortLabel}
@@ -212,7 +239,7 @@ export function DoctorAnalyticsView({ invoices, configItems }: DoctorAnalyticsVi
               {doctors.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={(hideValues ? 5 : 7) + activeMonths.length}
+                    colSpan={(hideValues ? 5 : 8) + activeMonths.length}
                     className="py-10 text-center text-slate-500"
                   >
                     No surgeon activity found for the selected filters.
@@ -249,6 +276,46 @@ export function DoctorAnalyticsView({ invoices, configItems }: DoctorAnalyticsVi
                         }`}
                       >
                         {formatINR(d.due)}
+                      </td>
+                    )}
+                    {!hideValues && (
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        {d.doctorPayout > 0 ? (
+                          <div className="inline-flex flex-col items-end gap-0.5">
+                            <span className="font-bold text-violet-700 tabular-nums">
+                              {formatINR(d.doctorPayout)}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={updatingDoctorId === d.doctorId}
+                              onClick={() => handleTogglePayoutStatus(d)}
+                              title={
+                                d.doctorPayoutPending > 0
+                                  ? "Click to mark pending doctor payouts as Paid"
+                                  : "All payouts Paid — click to revert to Pending"
+                              }
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer transition-colors ${
+                                d.doctorPayoutPending > 0
+                                  ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                              }`}
+                            >
+                              {updatingDoctorId === d.doctorId ? (
+                                "Saving..."
+                              ) : d.doctorPayoutPending > 0 ? (
+                                <>
+                                  <Clock className="w-2.5 h-2.5" /> Pending • Mark Paid
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 className="w-2.5 h-2.5" /> Paid
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300 tabular-nums">₹0</span>
+                        )}
                       </td>
                     )}
                     {d.monthlyBreakdown.map((mb) => (

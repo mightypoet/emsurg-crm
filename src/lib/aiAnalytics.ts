@@ -1,12 +1,21 @@
 import {
+  buildUnifiedPartyLedger,
   computeDoctorAnalytics,
   computeExecutiveSummary,
   computeInstituteAnalytics,
   computeProductAnalytics,
+  computeUnifiedPartySummaries,
 } from "./analytics";
 import { daysBetween, DIVISIONS, formatINR, formatPercent, FY_MONTHS } from "./format";
 import { formatShortZoneName } from "./tallyExtractor";
-import { ConfigItem, DivisionName, InvoiceRecord, TallyDebtorLedger } from "./types";
+import {
+  ConfigItem,
+  DistributorDirectoryEntry,
+  DivisionName,
+  InvoiceRecord,
+  PartyLedgerEntryRecord,
+  TallyDebtorLedger,
+} from "./types";
 
 export type AiChartType = "pie" | "donut" | "bar" | "stacked_bar" | "line";
 
@@ -61,7 +70,8 @@ export type AnalyticsGroupBy =
   | "ageing"
   | "tally_zone"
   | "tally_party"
-  | "tally_reconciliation";
+  | "tally_reconciliation"
+  | "unified_ledger";
 
 export type AnalyticsMetric =
   | "revenue"
@@ -69,7 +79,8 @@ export type AnalyticsMetric =
   | "pending_due"
   | "units"
   | "cases"
-  | "efficiency";
+  | "efficiency"
+  | "doctor_payout";
 
 export interface AnalyticsIntent {
   groupBy: AnalyticsGroupBy;
@@ -165,6 +176,14 @@ export function parseQuestionDeterministically(
   if (/\barthro/i.test(q)) division = "Arthroscopy";
   else if (/\bbone/i.test(q) || /\btrauma\b/i.test(q)) division = "Bonesurg";
   else if (/\bnpwt\b/i.test(q) || /\bwound\b/i.test(q)) division = "NPWT";
+  else if (
+    (/\bdialysis\b|\bbicarb|\bcitrate|\bhemodialysis\b/i.test(q)) &&
+    !/\btally\b|\bdebtors dialysis\b|\bzone/i.test(q)
+  ) {
+    division = "Dialysis";
+  } else if (/\bmdl\b/i.test(q)) {
+    division = "MDL";
+  }
 
   // Detect month range
   const { fromMonth, toMonth } = extractMonthRange(q);
@@ -214,9 +233,10 @@ export function parseQuestionDeterministically(
 
   // Detect metric
   let metric: AnalyticsMetric = "revenue";
-  if (/\bdue\b|\bdues\b|\boutstanding\b|\bpending\b|\bdebtor/i.test(q)) metric = "pending_due";
+  if (/\bpayout|\bcommission|\bdoctor fee/i.test(q)) metric = "doctor_payout";
+  else if (/\bdue\b|\bdues\b|\boutstanding\b|\bpending\b|\bdebtor/i.test(q)) metric = "pending_due";
   else if (/\befficiency\b/i.test(q)) metric = "efficiency";
-  else if (/\bcollect/i.test(q) || /\bpaid\b/i.test(q)) metric = "collection";
+  else if (/\bcollect/i.test(q) || /\bpaid\b/i.test(q) || /\breceipt/i.test(q)) metric = "collection";
   else if (/\bunit|\bqty|\bquantit/i.test(q)) metric = "units";
   else if (/\bcase|\bcount|\bhow many\b/i.test(q)) metric = "cases";
 
@@ -224,8 +244,16 @@ export function parseQuestionDeterministically(
   let groupBy: AnalyticsGroupBy = "month";
   if (/\bmismatch|\bvariance|\breconcil|\bdifference\b|\bdiscrepanc/i.test(q)) {
     groupBy = "tally_reconciliation";
-  } else if (/\btally\b|\bzone\b|\bdialysis\b|\bclosing due|\bopening balance|\bclosing balance/i.test(q)) {
+  } else if (
+    (/\bunified\b|\bdistributor book|\bparty ledger|\bstatement\b|\bopening balance/i.test(q) ||
+      (/\bdistributor/i.test(q) && /\bledger|\bbalance|\breceipt|\butr/i.test(q))) &&
+    !/\btally\b/i.test(q)
+  ) {
+    groupBy = "unified_ledger";
+  } else if (/\btally\b|\bzone\b|\bdebtors dialysis\b|\bclosing due|\bclosing balance/i.test(q)) {
     groupBy = /\bparty|\bparties|\bdebtor|\btop\s+\d+/i.test(q) && !/\bzone/i.test(q) ? "tally_party" : "tally_zone";
+  } else if (metric === "doctor_payout") {
+    groupBy = /\bmonth/i.test(q) ? "month" : "doctor";
   } else if (/\bdivision/i.test(q)) {
     groupBy = "division";
   } else if (/\bageing|\baging|\boverdue|\b90\+|90 days/i.test(q)) {
@@ -234,7 +262,7 @@ export function parseQuestionDeterministically(
     groupBy = matchedDoctors.length > 0 && /\bmonth/i.test(q) ? "month" : "doctor";
   } else if (/\binstitute|\bhospital|\bdistributor|\bparty|\bparties|\bclient/i.test(q) || matchedInstitutes.length > 0) {
     groupBy = matchedInstitutes.length > 0 && /\bmonth/i.test(q) ? "month" : "institute";
-  } else if (/\bproduct|\bimplant|\bsku|\bkit|\banchor/i.test(q)) {
+  } else if (/\bproduct|\bimplant|\bsku|\bkit|\banchor|\bpowder\b/i.test(q)) {
     groupBy = "product";
   } else if (/\bmanufacturer|\bbrand|\bsmith\b|\bosteocare\b|\bmj surgical\b/i.test(q)) {
     groupBy = "manufacturer";
@@ -590,11 +618,172 @@ function executeTallyAnalyticsIntent(
   };
 }
 
+function executeUnifiedLedgerIntent(
+  allInvoices: InvoiceRecord[],
+  distributorDirectory: DistributorDirectoryEntry[],
+  tallyLedgers: TallyDebtorLedger[],
+  partyLedgerEntries: PartyLedgerEntryRecord[],
+  intent: AnalyticsIntent,
+  engine: "gemini" | "deterministic"
+): AiAnalyticsResponse {
+  const sources = {
+    invoices: allInvoices,
+    distributorDirectory,
+    tallyLedgers,
+    partyLedgerEntries,
+  };
+
+  if (intent.institutes && intent.institutes.length === 1) {
+    const ledger = buildUnifiedPartyLedger(intent.institutes[0], sources);
+    const s = ledger.summary;
+    const recentRows = ledger.entries.slice(-30);
+    return {
+      answer: `Unified Party Ledger for ${s.partyName} (${s.partyType}${s.division !== "Unassigned" ? ` • ${s.division}` : ""}): Opening Balance ${formatINR(s.openingBalance)} + CRM Sales ${formatINR(s.billedBase)} = Total Debit ${formatINR(s.totalDebit)}; Total Credits (Paid + Receipts + Cr Notes) ${formatINR(s.totalCredit)}, leaving Net Closing Balance ${formatINR(s.netClosingBalance)}.`,
+      kpis: [
+        { label: "Opening Bal", value: formatINR(s.openingBalance), subtext: `Terms: ${s.creditDays}d`, tone: "default" },
+        { label: "Total Debit", value: formatINR(s.totalDebit), subtext: `${s.invoiceCount} invoices`, tone: "teal" },
+        { label: "Total Credit", value: formatINR(s.totalCredit), subtext: "Payments + UTR + CrN", tone: "emerald" },
+        { label: "Closing Balance", value: formatINR(s.netClosingBalance), subtext: s.zone !== "—" ? s.zone : undefined, tone: s.netClosingBalance > 0 ? "rose" : "emerald" },
+      ],
+      chart: {
+        type: "bar",
+        title: `FIFO Ageing Breakdown — ${s.partyName}`,
+        xKey: "bucket",
+        valueFormat: "inr",
+        series: [{ key: "due", label: "Outstanding (₹)", color: "#e11d48" }],
+        data: [
+          { bucket: "0-30 Days", due: Math.round(s.ageing.bucket0_30) },
+          { bucket: "31-60 Days", due: Math.round(s.ageing.bucket31_60) },
+          { bucket: "61-90 Days", due: Math.round(s.ageing.bucket61_90) },
+          { bucket: "90+ Days", due: Math.round(s.ageing.bucket90Plus) },
+        ],
+      },
+      table: {
+        columns: [
+          { key: "date", label: "Date", align: "left", format: "text" },
+          { key: "type", label: "Voucher Type", align: "left", format: "text" },
+          { key: "ref", label: "Ref / Invoice", align: "left", format: "text" },
+          { key: "debit", label: "Debit (₹)", align: "right", format: "inr" },
+          { key: "credit", label: "Credit (₹)", align: "right", format: "inr" },
+          { key: "balance", label: "Running Bal (₹)", align: "right", format: "inr" },
+        ],
+        rows: recentRows.map((e) => ({
+          date: e.date,
+          type: e.voucherType,
+          ref: e.voucherRef,
+          debit: Math.round(e.debit),
+          credit: Math.round(e.credit),
+          balance: Math.round(e.runningBalance),
+        })),
+        totalsRow: {
+          date: "CLOSING",
+          type: `${ledger.entries.length} rows`,
+          ref: "",
+          debit: Math.round(s.totalDebit),
+          credit: Math.round(s.totalCredit),
+          balance: Math.round(s.netClosingBalance),
+        },
+      },
+      followUps: intent.followUps ?? [
+        "Top 10 parties by unified closing balance",
+        "Show division-wise revenue split as a pie chart",
+      ],
+      engine,
+    };
+  }
+
+  let summaries = computeUnifiedPartySummaries(sources);
+  if (intent.division && intent.division !== "ALL") {
+    summaries = summaries.filter((s) => s.division.toLowerCase() === intent.division!.toLowerCase());
+  }
+  if (intent.onlyDue) {
+    summaries = summaries.filter((s) => s.netClosingBalance > 0);
+  }
+
+  const sortMetric = intent.metric === "revenue" ? "totalDebit" : intent.metric === "collection" ? "totalCredit" : "netClosingBalance";
+  summaries.sort((a, b) => b[sortMetric] - a[sortMetric]);
+
+  const limit = intent.limit ?? 12;
+  const top = summaries.slice(0, limit);
+  const totOpening = summaries.reduce((s, p) => s + p.openingBalance, 0);
+  const totDebit = summaries.reduce((s, p) => s + p.totalDebit, 0);
+  const totCredit = summaries.reduce((s, p) => s + p.totalCredit, 0);
+  const totClosing = summaries.reduce((s, p) => s + p.netClosingBalance, 0);
+
+  return {
+    answer: `Across ${summaries.length} unified party ledgers (Distributor Directory + CRM Sales + UTR Receipts): Opening Balance is ${formatINR(totOpening)}, Total Debit is ${formatINR(totDebit)}, Total Credit is ${formatINR(totCredit)}, and Net Closing Receivable is ${formatINR(totClosing)}.${
+      top[0] ? ` ${top[0].partyName} has the highest ${sortMetric === "totalDebit" ? "total debit" : sortMetric === "totalCredit" ? "total credit" : "closing balance"} at ${formatINR(top[0][sortMetric])}.` : ""
+    }`,
+    kpis: [
+      { label: "Opening Balances", value: formatINR(totOpening), subtext: `${distributorDirectory.length} in directory`, tone: "default" },
+      { label: "Total Debit", value: formatINR(totDebit), subtext: "Opening + CRM Billed", tone: "teal" },
+      { label: "Total Credit", value: formatINR(totCredit), subtext: "Paid + UTR + CrN", tone: "emerald" },
+      { label: "Net Closing Due", value: formatINR(totClosing), subtext: `${summaries.filter((s) => s.netClosingBalance > 0).length} open parties`, tone: "rose" },
+    ],
+    chart: {
+      type: intent.chartType === "pie" || intent.chartType === "donut" ? intent.chartType : "bar",
+      title: `Top ${top.length} Parties — Unified Ledger Closing Balances`,
+      xKey: "party",
+      valueFormat: "inr",
+      series:
+        intent.chartType === "pie" || intent.chartType === "donut"
+          ? [{ key: "closing", label: "Closing Bal (₹)", color: "#e11d48" }]
+          : [
+              { key: "debit", label: "Total Debit (₹)", color: "#0f766e" },
+              { key: "credit", label: "Total Credit (₹)", color: "#0284c7" },
+              { key: "closing", label: "Closing Bal (₹)", color: "#e11d48" },
+            ],
+      data: top.map((p) => ({
+        party: p.partyName.length > 20 ? p.partyName.slice(0, 18) + "…" : p.partyName,
+        debit: Math.round(p.totalDebit),
+        credit: Math.round(p.totalCredit),
+        closing: Math.round(p.netClosingBalance),
+      })),
+    },
+    table: {
+      columns: [
+        { key: "rank", label: "#", align: "left", format: "number" },
+        { key: "party", label: "Party / Distributor", align: "left", format: "text" },
+        { key: "division", label: "Division", align: "left", format: "text" },
+        { key: "opening", label: "Opening (₹)", align: "right", format: "inr" },
+        { key: "billed", label: "CRM Sales (₹)", align: "right", format: "inr" },
+        { key: "credit", label: "Total Credit (₹)", align: "right", format: "inr" },
+        { key: "closing", label: "Closing Bal (₹)", align: "right", format: "inr" },
+      ],
+      rows: top.map((p, i) => ({
+        rank: i + 1,
+        party: p.partyName,
+        division: p.division,
+        opening: Math.round(p.openingBalance),
+        billed: Math.round(p.billedBase),
+        credit: Math.round(p.totalCredit),
+        closing: Math.round(p.netClosingBalance),
+      })),
+      totalsRow: {
+        rank: "",
+        party: `ALL (${summaries.length} parties)`,
+        division: "",
+        opening: Math.round(totOpening),
+        billed: Math.round(summaries.reduce((s, p) => s + p.billedBase, 0)),
+        credit: Math.round(totCredit),
+        closing: Math.round(totClosing),
+      },
+    },
+    followUps: intent.followUps ?? [
+      "Which parties have the biggest mismatch between Tally and Daily Sales?",
+      "Show total doctor payouts by surgeon",
+    ],
+    engine,
+  };
+}
+
 export function executeAnalyticsIntent(
   allInvoices: InvoiceRecord[],
   intent: AnalyticsIntent,
   engine: "gemini" | "deterministic",
-  tallyLedgers: TallyDebtorLedger[] = []
+  tallyLedgers: TallyDebtorLedger[] = [],
+  distributorDirectory: DistributorDirectoryEntry[] = [],
+  partyLedgerEntries: PartyLedgerEntryRecord[] = []
 ): AiAnalyticsResponse {
   if (
     intent.groupBy === "tally_zone" ||
@@ -602,6 +791,17 @@ export function executeAnalyticsIntent(
     intent.groupBy === "tally_reconciliation"
   ) {
     return executeTallyAnalyticsIntent(allInvoices, tallyLedgers, intent, engine);
+  }
+
+  if (intent.groupBy === "unified_ledger") {
+    return executeUnifiedLedgerIntent(
+      allInvoices,
+      distributorDirectory,
+      tallyLedgers,
+      partyLedgerEntries,
+      intent,
+      engine
+    );
   }
 
   const filtered = filterInvoices(allInvoices, intent);
@@ -614,10 +814,11 @@ export function executeAnalyticsIntent(
       acc.due += inv.pending_due;
       acc.base += inv.base_amount;
       acc.cr += inv.cr_note;
+      acc.payout += Number(inv.doctor_payout || 0);
       acc.units += inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
       return acc;
     },
-    { billed: 0, collected: 0, due: 0, base: 0, cr: 0, units: 0 }
+    { billed: 0, collected: 0, due: 0, base: 0, cr: 0, payout: 0, units: 0 }
   );
   const efficiency = totals.billed > 0 ? (totals.collected / totals.billed) * 100 : 0;
 
@@ -748,16 +949,21 @@ export function executeAnalyticsIntent(
 
     const bestMonth = [...displayMonths].sort((a, b) => b.billed - a.billed)[0];
     const isEff = intent.metric === "efficiency";
+    const isPayout = intent.metric === "doctor_payout";
 
     return {
-      answer: `Across ${displayMonths.length} months${scope}, Emsurg billed ${formatINR(totals.billed)}, collected ${formatINR(totals.collected)} (${formatPercent(efficiency)} collection efficiency), with ${formatINR(totals.due)} pending due.${
-        bestMonth && bestMonth.billed > 0
-          ? ` Peak billing month was ${bestMonth.financialMonth} at ${formatINR(bestMonth.billed)}.`
-          : ""
-      }`,
+      answer: isPayout
+        ? `Across ${displayMonths.length} months${scope}, total Doctor Payouts equal ${formatINR(totals.payout)} on ${formatINR(totals.billed)} net billed.`
+        : `Across ${displayMonths.length} months${scope}, Emsurg billed ${formatINR(totals.billed)}, collected ${formatINR(totals.collected)} (${formatPercent(efficiency)} collection efficiency), with ${formatINR(totals.due)} pending due.${
+            bestMonth && bestMonth.billed > 0
+              ? ` Peak billing month was ${bestMonth.financialMonth} at ${formatINR(bestMonth.billed)}.`
+              : ""
+          }`,
       kpis: [
         ...baseKpis,
-        ...(bestMonth && bestMonth.billed > 0
+        ...(isPayout
+          ? [{ label: "Doctor Payouts", value: formatINR(totals.payout), subtext: `${filtered.filter((i) => Number(i.doctor_payout || 0) > 0).length} cases`, tone: "amber" as const }]
+          : bestMonth && bestMonth.billed > 0
           ? [{ label: "Peak Month", value: bestMonth.shortLabel, subtext: formatINR(bestMonth.billed), tone: "amber" as const }]
           : []),
       ],
@@ -765,11 +971,15 @@ export function executeAnalyticsIntent(
         type: intent.chartType,
         title: isEff
           ? `Monthly Collection Efficiency Trend${scope}`
+          : isPayout
+          ? `Month-on-Month Doctor Payouts${scope}`
           : `Month-on-Month Billed vs. Collected${scope}`,
         xKey: "month",
         valueFormat: isEff ? "percent" : "inr",
         series: isEff
           ? [{ key: "efficiency", label: "Efficiency %", color: "#0f766e" }]
+          : isPayout
+          ? [{ key: "doctorPayout", label: "Doctor Payouts (₹)", color: "#8b5cf6" }]
           : [
               { key: "billed", label: "Net Billed (₹)", color: "#0f766e" },
               { key: "collected", label: "Collected (₹)", color: "#0284c7" },
@@ -780,6 +990,7 @@ export function executeAnalyticsIntent(
           billed: Math.round(m.billed),
           collected: Math.round(m.collected),
           due: Math.round(m.due),
+          doctorPayout: Math.round(m.doctorPayout),
           efficiency: Number(m.efficiency.toFixed(1)),
           cases: m.invoiceCount,
           units: m.unitsSold,
@@ -793,6 +1004,7 @@ export function executeAnalyticsIntent(
           { key: "billed", label: "Net Billed", align: "right", format: "inr" },
           { key: "collected", label: "Collected", align: "right", format: "inr" },
           { key: "due", label: "Pending Due", align: "right", format: "inr" },
+          { key: "doctorPayout", label: "Dr Payout", align: "right", format: "inr" },
           { key: "efficiency", label: "Efficiency %", align: "right", format: "percent" },
         ],
         rows: displayMonths.map((m) => ({
@@ -802,6 +1014,7 @@ export function executeAnalyticsIntent(
           billed: Math.round(m.billed),
           collected: Math.round(m.collected),
           due: Math.round(m.due),
+          doctorPayout: Math.round(m.doctorPayout),
           efficiency: Number(m.efficiency.toFixed(1)),
         })),
         totalsRow: {
@@ -811,6 +1024,7 @@ export function executeAnalyticsIntent(
           billed: Math.round(totals.billed),
           collected: Math.round(totals.collected),
           due: Math.round(totals.due),
+          doctorPayout: Math.round(totals.payout),
           efficiency: Number(efficiency.toFixed(1)),
         },
       },
@@ -956,6 +1170,9 @@ export function executeAnalyticsIntent(
         billed: number;
         collected: number;
         due: number;
+        doctorPayout: number;
+        doctorPayoutPaid: number;
+        doctorPayoutPending: number;
         topCaseType: string;
         topInstitute: string;
         byCaseQty: Record<string, number>;
@@ -964,6 +1181,7 @@ export function executeAnalyticsIntent(
 
     for (const inv of filtered) {
       const qty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
+      const payout = Number(inv.doctor_payout || 0);
       if (!docMap.has(inv.doctor_name)) {
         const match = docs.find((d) => d.doctorName === inv.doctor_name);
         docMap.set(inv.doctor_name, {
@@ -973,6 +1191,9 @@ export function executeAnalyticsIntent(
           billed: 0,
           collected: 0,
           due: 0,
+          doctorPayout: 0,
+          doctorPayoutPaid: 0,
+          doctorPayoutPending: 0,
           topCaseType: match?.topCaseType ?? inv.case_type_name,
           topInstitute: match?.topInstitute ?? inv.institute_name,
           byCaseQty: {},
@@ -984,10 +1205,16 @@ export function executeAnalyticsIntent(
       d.billed += inv.net_total;
       d.collected += inv.paid_amount;
       d.due += inv.pending_due;
+      d.doctorPayout += payout;
+      if (payout > 0) {
+        if (inv.doctor_payout_status === "paid") d.doctorPayoutPaid += payout;
+        else d.doctorPayoutPending += payout;
+      }
       d.byCaseQty[inv.case_type_name] = (d.byCaseQty[inv.case_type_name] ?? 0) + qty;
     }
 
     const sortedDocs = Array.from(docMap.values()).sort((a, b) => {
+      if (intent.metric === "doctor_payout") return b.doctorPayout - a.doctorPayout || b.billed - a.billed;
       if (intent.metric === "units") return b.units - a.units || b.billed - a.billed;
       if (intent.metric === "cases") return b.cases - a.cases || b.units - a.units;
       if (intent.metric === "pending_due") return b.due - a.due;
@@ -998,18 +1225,24 @@ export function executeAnalyticsIntent(
     const top = sortedDocs.slice(0, limit);
     const leader = top[0];
     const hasSpecificCases = Boolean(intent.caseTypes && intent.caseTypes.length > 0);
-    const chartMetricIsQty = intent.metric === "units" || intent.metric === "cases" || hasSpecificCases;
+    const isPayoutQuery = intent.metric === "doctor_payout";
+    const chartMetricIsQty =
+      !isPayoutQuery && (intent.metric === "units" || intent.metric === "cases" || hasSpecificCases);
 
     const caseKeys = hasSpecificCases
       ? Array.from(new Set(filtered.map((i) => i.case_type_name)))
       : [];
 
     return {
-      answer: `${sortedDocs.length} doctors performed ${filtered.length} surgical cases totaling ${totals.units} units (${formatINR(totals.billed)} net billed)${scope}.${
-        leader
-          ? ` ${leader.doctorName} leads with ${leader.units} units across ${leader.cases} cases (${formatINR(leader.billed)}).`
-          : ""
-      }`,
+      answer: isPayoutQuery
+        ? `Total Doctor Payouts${scope} stand at ${formatINR(totals.payout)} across ${sortedDocs.filter((d) => d.doctorPayout > 0).length} surgeons (${formatINR(sortedDocs.reduce((s, d) => s + d.doctorPayoutPaid, 0))} paid, ${formatINR(sortedDocs.reduce((s, d) => s + d.doctorPayoutPending, 0))} pending).${
+            leader ? ` ${leader.doctorName} leads payouts with ${formatINR(leader.doctorPayout)}.` : ""
+          }`
+        : `${sortedDocs.length} doctors performed ${filtered.length} surgical cases totaling ${totals.units} units (${formatINR(totals.billed)} net billed)${scope}.${
+            leader
+              ? ` ${leader.doctorName} leads with ${leader.units} units across ${leader.cases} cases (${formatINR(leader.billed)}).`
+              : ""
+          }`,
       kpis: [
         {
           label: "Active Doctors",
@@ -1017,12 +1250,19 @@ export function executeAnalyticsIntent(
           subtext: `${filtered.length} total cases`,
           tone: "teal",
         },
-        {
-          label: "Total Units (QTY)",
-          value: String(totals.units),
-          subtext: `Avg ${(totals.units / Math.max(1, sortedDocs.length)).toFixed(1)} units/doctor`,
-          tone: "emerald",
-        },
+        isPayoutQuery
+          ? {
+              label: "Total Dr Payouts",
+              value: formatINR(totals.payout),
+              subtext: `Pending ${formatINR(sortedDocs.reduce((s, d) => s + d.doctorPayoutPending, 0))}`,
+              tone: "amber",
+            }
+          : {
+              label: "Total Units (QTY)",
+              value: String(totals.units),
+              subtext: `Avg ${(totals.units / Math.max(1, sortedDocs.length)).toFixed(1)} units/doctor`,
+              tone: "emerald",
+            },
         {
           label: "Net Billed",
           value: formatINR(totals.billed),
@@ -1030,18 +1270,34 @@ export function executeAnalyticsIntent(
           tone: "default",
         },
         ...(leader
-          ? [{ label: "#1 Surgeon", value: leader.doctorName, subtext: `${leader.units} units • ${formatINR(leader.billed)}`, tone: "amber" as const }]
+          ? [
+              {
+                label: "#1 Surgeon",
+                value: leader.doctorName,
+                subtext: isPayoutQuery
+                  ? `${formatINR(leader.doctorPayout)} payout`
+                  : `${leader.units} units • ${formatINR(leader.billed)}`,
+                tone: "amber" as const,
+              },
+            ]
           : []),
       ],
       chart: {
         type: caseKeys.length > 1 && intent.chartType === "bar" ? "stacked_bar" : intent.chartType,
-        title: chartMetricIsQty
+        title: isPayoutQuery
+          ? `Doctor Payouts Breakdown${scope}`
+          : chartMetricIsQty
           ? `Doctor Activity by Quantity & Cases${scope}`
           : `Top ${top.length} Doctors by Sales Value${scope}`,
         xKey: "doctor",
         valueFormat: chartMetricIsQty ? "number" : "inr",
         series:
-          caseKeys.length > 1 && (intent.chartType === "bar" || intent.chartType === "stacked_bar")
+          isPayoutQuery
+            ? [
+                { key: "payoutPaid", label: "Payout Paid (₹)", color: "#10b981" },
+                { key: "payoutPending", label: "Payout Pending (₹)", color: "#f59e0b" },
+              ]
+            : caseKeys.length > 1 && (intent.chartType === "bar" || intent.chartType === "stacked_bar")
             ? caseKeys.map((ck, idx) => ({
                 key: ck,
                 label: `${ck} (Units)`,
@@ -1063,6 +1319,8 @@ export function executeAnalyticsIntent(
             cases: d.cases,
             billed: Math.round(d.billed),
             collected: Math.round(d.collected),
+            payoutPaid: Math.round(d.doctorPayoutPaid),
+            payoutPending: Math.round(d.doctorPayoutPending),
           };
           for (const ck of caseKeys) {
             row[ck] = d.byCaseQty[ck] ?? 0;
@@ -1085,6 +1343,7 @@ export function executeAnalyticsIntent(
             format: "number" as const,
           })),
           { key: "billed", label: "Net Billed", align: "right", format: "inr" },
+          { key: "payout", label: "Dr Payout", align: "right", format: "inr" },
           { key: "due", label: "Pending Due", align: "right", format: "inr" },
         ],
         rows: top.map((d, i) => {
@@ -1096,6 +1355,7 @@ export function executeAnalyticsIntent(
             cases: d.cases,
             units: d.units,
             billed: Math.round(d.billed),
+            payout: Math.round(d.doctorPayout),
             due: Math.round(d.due),
           };
           for (const ck of caseKeys) {
@@ -1117,6 +1377,7 @@ export function executeAnalyticsIntent(
             ])
           ),
           billed: Math.round(top.reduce((s, d) => s + d.billed, 0)),
+          payout: Math.round(top.reduce((s, d) => s + d.doctorPayout, 0)),
           due: Math.round(top.reduce((s, d) => s + d.due, 0)),
         },
       },
@@ -1460,7 +1721,8 @@ export async function interpretQuestionWithGemini(
   history: { role: string; text: string }[],
   invoices: InvoiceRecord[],
   configItems: ConfigItem[],
-  tallyLedgers: TallyDebtorLedger[] = []
+  tallyLedgers: TallyDebtorLedger[] = [],
+  distributorDirectory: DistributorDirectoryEntry[] = []
 ): Promise<AnalyticsIntent | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
@@ -1469,20 +1731,26 @@ export async function interpretQuestionWithGemini(
     divisions: DIVISIONS,
     months: FY_MONTHS.map((m) => `${m.monthKey} (${m.financialMonth})`),
     caseTypes: Array.from(new Set(configItems.filter((c) => c.category === "case_type").map((c) => c.name))),
-    institutes: Array.from(new Set(invoices.map((i) => i.institute_name))),
+    institutes: Array.from(
+      new Set([
+        ...invoices.map((i) => i.institute_name),
+        ...distributorDirectory.map((d) => d.party_name),
+      ])
+    ),
     doctors: Array.from(new Set(invoices.map((i) => i.doctor_name))),
     manufacturers: Array.from(new Set(invoices.flatMap((i) => i.items.map((it) => it.manufacturer)))),
     tallyZones: Array.from(new Set(tallyLedgers.map((t) => t.zone_group))),
     tallyPartiesCount: tallyLedgers.length,
+    distributorDirectoryCount: distributorDirectory.length,
   };
 
-  const systemPrompt = `You are an intent router for EMSURG CRM (medical surgical sales in India, FY 2026-27, plus Tally Debtors & Reconciliation).
+  const systemPrompt = `You are an intent router for EMSURG CRM (medical surgical sales in India, FY 2026-27, plus Distributor Books Unified Ledgers, Doctor Payouts, and Tally Debtors & Reconciliation).
 Convert the user's analytics question into a strict JSON object matching this schema (NO prose, ONLY valid JSON):
 {
-  "groupBy": "division" | "month" | "institute" | "doctor" | "case_type" | "product" | "manufacturer" | "sales_rep" | "payment_mode" | "ageing" | "tally_zone" | "tally_party" | "tally_reconciliation",
-  "metric": "revenue" | "collection" | "pending_due" | "units" | "cases" | "efficiency",
+  "groupBy": "division" | "month" | "institute" | "doctor" | "case_type" | "product" | "manufacturer" | "sales_rep" | "payment_mode" | "ageing" | "tally_zone" | "tally_party" | "tally_reconciliation" | "unified_ledger",
+  "metric": "revenue" | "collection" | "pending_due" | "units" | "cases" | "efficiency" | "doctor_payout",
   "chartType": "pie" | "donut" | "bar" | "stacked_bar" | "line",
-  "division": "ALL" | "Arthroscopy" | "Bonesurg" | "NPWT",
+  "division": "ALL" | "Arthroscopy" | "Bonesurg" | "NPWT" | "Dialysis" | "MDL",
   "fromMonth": "YYYY-MM or null",
   "toMonth": "YYYY-MM or null",
   "caseTypes": ["exact match from catalog.caseTypes"] or null,
@@ -1493,7 +1761,8 @@ Convert the user's analytics question into a strict JSON object matching this sc
   "limit": number or null,
   "followUps": ["2-3 concise suggested follow-up questions"]
 }
-Use tally_zone for Tally zone/group questions, tally_party for Tally party/debtor rankings, and tally_reconciliation for Tally vs Daily Sales mismatches/variances.
+Use tally_zone for Tally zone/group questions, tally_party for Tally party/debtor rankings, tally_reconciliation for Tally vs Daily Sales mismatches/variances, and unified_ledger for Unified Party Ledgers / Distributor Books (Opening Balance + CRM Sales - Receipts).
+Use metric "doctor_payout" when asked about doctor payouts / commissions.
 Available catalog: ${JSON.stringify(catalog)}`;
 
   const recentHistory = history

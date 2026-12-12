@@ -5,11 +5,15 @@ import { supabase } from "./supabase";
 import {
   ConfigCategory,
   ConfigItem,
+  DistributorDirectoryEntry,
   DivisionName,
+  DoctorPayoutStatus,
   InvoiceInput,
   InvoiceItemRecord,
   InvoicePaymentRecord,
   InvoiceRecord,
+  PartyLedgerEntryRecord,
+  PartyLedgerVoucherType,
   PartyNameMapping,
   PaymentMode,
   TallyDebtorLedger,
@@ -41,6 +45,8 @@ interface DbInvoiceRow {
   pending_due: number | string;
   payment_mode: PaymentMode;
   payment_date: string | null;
+  doctor_payout: number | string | null;
+  doctor_payout_status: DoctorPayoutStatus | null;
   created_at: string;
 }
 
@@ -109,6 +115,9 @@ function mapInvoiceRow(
     pending_due: Number(row.pending_due || 0),
     payment_mode: row.payment_mode,
     payment_date: row.payment_date,
+    doctor_payout: Number(row.doctor_payout || 0),
+    doctor_payout_status:
+      row.doctor_payout_status || (Number(row.doctor_payout || 0) > 0 ? "pending" : "na"),
     items,
     payments,
     total_qty: totalQty,
@@ -483,6 +492,9 @@ export async function createInvoice(input: InvoiceInput): Promise<InvoiceRecord>
   const netTotal = Math.max(0, baseAmount - crNote);
   const paidAmount = Math.min(netTotal, Math.max(0, Number(input.paid_amount || 0)));
   const pendingDue = Math.max(0, netTotal - paidAmount);
+  const doctorPayout = Math.max(0, Number(input.doctor_payout || 0));
+  const doctorPayoutStatus: DoctorPayoutStatus =
+    input.doctor_payout_status || (doctorPayout > 0 ? "pending" : "na");
 
   const { data: insertedInv, error: insErr } = await supabase
     .from("invoices")
@@ -500,6 +512,8 @@ export async function createInvoice(input: InvoiceInput): Promise<InvoiceRecord>
       paid_amount: paidAmount,
       payment_mode: input.payment_mode || "Credit",
       payment_date: paidAmount > 0 ? input.payment_date || input.invoice_date : input.payment_date || null,
+      doctor_payout: doctorPayout,
+      doctor_payout_status: doctorPayoutStatus,
     })
     .select("id")
     .single();
@@ -562,6 +576,9 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<In
   const crNote = Math.max(0, Number(input.cr_note || 0));
   const netTotal = Math.max(0, baseAmount - crNote);
   const paidAmount = Math.min(netTotal, Math.max(0, Number(input.paid_amount || 0)));
+  const doctorPayout = Math.max(0, Number(input.doctor_payout ?? existing.doctor_payout ?? 0));
+  const doctorPayoutStatus: DoctorPayoutStatus =
+    input.doctor_payout_status || (doctorPayout > 0 ? existing.doctor_payout_status || "pending" : "na");
 
   const { error: updErr } = await supabase
     .from("invoices")
@@ -579,6 +596,8 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<In
       paid_amount: paidAmount,
       payment_mode: input.payment_mode || "Credit",
       payment_date: paidAmount > 0 ? input.payment_date || input.invoice_date : input.payment_date || null,
+      doctor_payout: doctorPayout,
+      doctor_payout_status: doctorPayoutStatus,
     })
     .eq("id", id);
 
@@ -704,6 +723,8 @@ export interface BulkImportRow {
   paid_amount?: number;
   payment_mode?: string;
   payment_date?: string;
+  doctor_payout?: number;
+  doctor_payout_status?: DoctorPayoutStatus;
 }
 
 export interface GroupedImportInvoice {
@@ -718,6 +739,8 @@ export interface GroupedImportInvoice {
   paid_amount: number;
   payment_mode: PaymentMode;
   payment_date: string | null;
+  doctor_payout?: number;
+  doctor_payout_status?: DoctorPayoutStatus;
   items: {
     product_name: string;
     manufacturer: string;
@@ -761,6 +784,7 @@ export function groupRawRowsToInvoices(
     const amount = Math.max(0, Number(r.amount || 0));
     const crNote = Math.max(0, Number(r.cr_note || 0));
     const paidAmount = Math.max(0, Number(r.paid_amount || 0));
+    const docPayout = Math.max(0, Number(r.doctor_payout || 0));
 
     // Continuation row (blank Invoice No) belongs to the previous row's parent invoice
     if (!invNoRaw && activeParent) {
@@ -772,6 +796,12 @@ export function groupRawRowsToInvoices(
       });
       if (crNote > 0) activeParent.cr_note += crNote;
       if (paidAmount > 0) activeParent.paid_amount += paidAmount;
+      if (docPayout > 0) {
+        activeParent.doctor_payout = Number(activeParent.doctor_payout || 0) + docPayout;
+        if (!activeParent.doctor_payout_status || activeParent.doctor_payout_status === "na") {
+          activeParent.doctor_payout_status = "pending";
+        }
+      }
       continue;
     }
 
@@ -785,6 +815,12 @@ export function groupRawRowsToInvoices(
       });
       if (crNote > 0) target.cr_note += crNote;
       if (paidAmount > 0) target.paid_amount += paidAmount;
+      if (docPayout > 0) {
+        target.doctor_payout = Number(target.doctor_payout || 0) + docPayout;
+        if (!target.doctor_payout_status || target.doctor_payout_status === "na") {
+          target.doctor_payout_status = "pending";
+        }
+      }
       activeParent = target;
       continue;
     }
@@ -824,6 +860,8 @@ export function groupRawRowsToInvoices(
       paid_amount: paidAmount,
       payment_mode: paymentMode,
       payment_date: r.payment_date?.trim() || null,
+      doctor_payout: docPayout,
+      doctor_payout_status: r.doctor_payout_status || (docPayout > 0 ? "pending" : "na"),
       items: [
         {
           product_name: canonProduct,
@@ -866,6 +904,7 @@ export async function importGroupedInvoices(
       prev.items.push(...g.items);
       prev.cr_note = Number(prev.cr_note || 0) + Number(g.cr_note || 0);
       prev.paid_amount = Number(prev.paid_amount || 0) + Number(g.paid_amount || 0);
+      prev.doctor_payout = Number(prev.doctor_payout || 0) + Number(g.doctor_payout || 0);
     } else {
       dedupedBatch.set(key, {
         ...g,
@@ -977,6 +1016,8 @@ export async function importGroupedInvoices(
     paid_amount: number;
     payment_mode: PaymentMode;
     payment_date: string | null;
+    doctor_payout: number;
+    doctor_payout_status: DoctorPayoutStatus;
     items: { product_name: string; manufacturer: string; qty: number; amount: number }[];
   }
 
@@ -991,6 +1032,9 @@ export async function importGroupedInvoices(
     const netTotal = Math.max(0, baseAmount - crNote);
     const paidAmount = Math.min(netTotal, Math.max(0, Number(grp.paid_amount || 0)));
     const paymentDate = paidAmount > 0 ? grp.payment_date || grp.invoice_date : grp.payment_date || null;
+    const doctorPayout = Math.max(0, Number(grp.doctor_payout || 0));
+    const doctorPayoutStatus: DoctorPayoutStatus =
+      grp.doctor_payout_status || (doctorPayout > 0 ? "pending" : "na");
 
     const existing = existingByInvNo.get(grp.invoice_no.toLowerCase());
     if (existing) {
@@ -1013,6 +1057,8 @@ export async function importGroupedInvoices(
         paid_amount: paidAmount,
         payment_mode: grp.payment_mode,
         payment_date: paymentDate,
+        doctor_payout: doctorPayout,
+        doctor_payout_status: doctorPayoutStatus,
         items: grp.items,
       });
     } else {
@@ -1030,6 +1076,8 @@ export async function importGroupedInvoices(
         paid_amount: paidAmount,
         payment_mode: grp.payment_mode,
         payment_date: paymentDate,
+        doctor_payout: doctorPayout,
+        doctor_payout_status: doctorPayoutStatus,
         items: grp.items,
       });
     }
@@ -1330,4 +1378,299 @@ export async function savePartyMapping(
   if (updErr) throw new Error(updErr.message);
 
   return { tally_party_name: cleanTally, crm_institute_name: cleanCrm };
+}
+
+// --- RE-TAG DIVISIONS UTILITY (Dialysis / MDL / NPWT / Bonesurg / Arthroscopy) ---
+
+export async function retagExistingDivisions(): Promise<{
+  scannedCount: number;
+  updatedCount: number;
+  changes: { invoice_no: string; from: DivisionName; to: DivisionName }[];
+}> {
+  const invoices = await listInvoices();
+  const updates: { id: string; division: DivisionName; invoice_no: string; from: DivisionName }[] = [];
+
+  for (const inv of invoices) {
+    const prodBlob = inv.items.map((it) => it.product_name).join(" ");
+    const mfrBlob = inv.items.map((it) => it.manufacturer).join(" ");
+    const inferred = inferDivision({
+      product: prodBlob,
+      manufacturer: mfrBlob,
+      caseType: inv.case_type_name,
+      fallback: inv.division,
+    });
+    if (inferred !== inv.division) {
+      updates.push({ id: inv.id, division: inferred, invoice_no: inv.invoice_no, from: inv.division });
+    }
+  }
+
+  // Group by target division for clean bulk updates
+  const byTarget = new Map<DivisionName, string[]>();
+  for (const u of updates) {
+    if (!byTarget.has(u.division)) byTarget.set(u.division, []);
+    byTarget.get(u.division)!.push(u.id);
+  }
+
+  for (const [division, ids] of byTarget.entries()) {
+    for (let i = 0; i < ids.length; i += 150) {
+      const slice = ids.slice(i, i + 150);
+      const { error } = await supabase.from("invoices").update({ division }).in("id", slice);
+      if (error) throw new Error(`Failed re-tagging division ${division}: ${error.message}`);
+    }
+  }
+
+  return {
+    scannedCount: invoices.length,
+    updatedCount: updates.length,
+    changes: updates.map((u) => ({ invoice_no: u.invoice_no, from: u.from, to: u.division })),
+  };
+}
+
+// --- DOCTOR PAYOUT STATUS BULK TOGGLE ---
+
+export async function updateDoctorPayoutStatus(
+  invoiceIds: string[],
+  status: DoctorPayoutStatus
+): Promise<{ updatedCount: number }> {
+  if (invoiceIds.length === 0) return { updatedCount: 0 };
+  const { error } = await supabase
+    .from("invoices")
+    .update({ doctor_payout_status: status })
+    .in("id", invoiceIds);
+  if (error) throw new Error(error.message);
+  return { updatedCount: invoiceIds.length };
+}
+
+// --- DISTRIBUTOR DIRECTORY CRUD ---
+
+export async function listDistributorDirectory(): Promise<DistributorDirectoryEntry[]> {
+  const { data, error } = await supabase
+    .from("distributor_directory")
+    .select("*")
+    .order("party_name", { ascending: true })
+    .range(0, 4999);
+
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((r) => ({
+    id: r.id,
+    party_name: r.party_name,
+    normalized_name: r.normalized_name,
+    party_type: r.party_type || "Institute",
+    division: r.division,
+    zone: r.zone,
+    region: r.region,
+    poc_name: r.poc_name,
+    poc_phone: r.poc_phone,
+    credit_days: Number(r.credit_days ?? 30),
+    opening_balance_apr26: Number(r.opening_balance_apr26 ?? 0),
+    updated_at: r.updated_at,
+  }));
+}
+
+export interface DistributorDirectoryInput {
+  party_name: string;
+  party_type?: string;
+  division?: string | null;
+  zone?: string | null;
+  region?: string | null;
+  poc_name?: string | null;
+  poc_phone?: string | null;
+  credit_days?: number;
+  opening_balance_apr26?: number;
+}
+
+export async function upsertDistributorDirectory(
+  items: DistributorDirectoryInput[]
+): Promise<{ upsertedCount: number }> {
+  if (items.length === 0) return { upsertedCount: 0 };
+  const now = new Date().toISOString();
+
+  // Deduplicate by normalized party_name within batch
+  const deduped = new Map<string, DistributorDirectoryInput>();
+  for (const it of items) {
+    const cleanName = it.party_name?.trim().replace(/\s+/g, " ");
+    if (!cleanName) continue;
+    deduped.set(cleanName.toLowerCase(), {
+      party_name: cleanName,
+      party_type: it.party_type?.trim() || "Institute",
+      division: it.division?.trim() || null,
+      zone: it.zone?.trim() || null,
+      region: it.region?.trim() || null,
+      poc_name: it.poc_name?.trim() || null,
+      poc_phone: it.poc_phone?.trim() || null,
+      credit_days: Math.max(0, Number(it.credit_days ?? 30)),
+      opening_balance_apr26: Number(it.opening_balance_apr26 ?? 0),
+    });
+  }
+
+  const list = Array.from(deduped.values());
+  if (list.length === 0) return { upsertedCount: 0 };
+
+  const existing = await listDistributorDirectory();
+  const byNorm = new Map(existing.map((e) => [e.party_name.trim().toLowerCase(), e.id]));
+
+  const toInsert = [];
+  const toUpdate = [];
+  for (const row of list) {
+    const existingId = byNorm.get(row.party_name.toLowerCase());
+    if (existingId) {
+      toUpdate.push({ id: existingId, ...row, updated_at: now });
+    } else {
+      toInsert.push({ ...row, updated_at: now });
+    }
+  }
+
+  if (toInsert.length > 0) {
+    const { error } = await supabase.from("distributor_directory").insert(toInsert);
+    if (error) throw new Error(error.message);
+  }
+  if (toUpdate.length > 0) {
+    const { error } = await supabase
+      .from("distributor_directory")
+      .upsert(toUpdate, { onConflict: "id" });
+    if (error) throw new Error(error.message);
+  }
+
+  return { upsertedCount: list.length };
+}
+
+export async function updateDistributorDirectoryById(
+  id: string,
+  input: Partial<DistributorDirectoryInput>
+): Promise<DistributorDirectoryEntry> {
+  const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (input.party_name !== undefined) payload.party_name = input.party_name.trim();
+  if (input.party_type !== undefined) payload.party_type = input.party_type.trim() || "Institute";
+  if (input.division !== undefined) payload.division = input.division?.trim() || null;
+  if (input.zone !== undefined) payload.zone = input.zone?.trim() || null;
+  if (input.region !== undefined) payload.region = input.region?.trim() || null;
+  if (input.poc_name !== undefined) payload.poc_name = input.poc_name?.trim() || null;
+  if (input.poc_phone !== undefined) payload.poc_phone = input.poc_phone?.trim() || null;
+  if (input.credit_days !== undefined) payload.credit_days = Math.max(0, Number(input.credit_days));
+  if (input.opening_balance_apr26 !== undefined) {
+    payload.opening_balance_apr26 = Number(input.opening_balance_apr26);
+  }
+
+  const { data, error } = await supabase
+    .from("distributor_directory")
+    .update(payload)
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error || !data) throw new Error(error?.message || "Distributor entry not found");
+  return {
+    id: data.id,
+    party_name: data.party_name,
+    normalized_name: data.normalized_name,
+    party_type: data.party_type || "Institute",
+    division: data.division,
+    zone: data.zone,
+    region: data.region,
+    poc_name: data.poc_name,
+    poc_phone: data.poc_phone,
+    credit_days: Number(data.credit_days ?? 30),
+    opening_balance_apr26: Number(data.opening_balance_apr26 ?? 0),
+    updated_at: data.updated_at,
+  };
+}
+
+export async function deleteDistributorDirectoryById(id: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("distributor_directory")
+    .delete()
+    .eq("id", id)
+    .select("id");
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
+}
+
+// --- UNIFIED PARTY LEDGER ENTRIES ---
+
+export async function listPartyLedgerEntries(partyName?: string): Promise<PartyLedgerEntryRecord[]> {
+  let query = supabase
+    .from("party_ledger_entries")
+    .select("*")
+    .order("entry_date", { ascending: true })
+    .order("created_at", { ascending: true })
+    .range(0, 4999);
+
+  if (partyName) {
+    query = query.ilike("party_name", partyName.trim());
+  }
+
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((r) => ({
+    id: r.id,
+    party_name: r.party_name,
+    entry_date: r.entry_date,
+    voucher_type: r.voucher_type as PartyLedgerVoucherType,
+    voucher_ref: r.voucher_ref,
+    narration: r.narration,
+    debit_amount: Number(r.debit_amount || 0),
+    credit_amount: Number(r.credit_amount || 0),
+    payment_mode: r.payment_mode,
+    created_at: r.created_at,
+  }));
+}
+
+export async function createPartyLedgerEntry(input: {
+  party_name: string;
+  entry_date: string;
+  voucher_type: PartyLedgerVoucherType;
+  voucher_ref?: string | null;
+  narration?: string | null;
+  debit_amount?: number;
+  credit_amount?: number;
+  payment_mode?: string | null;
+}): Promise<PartyLedgerEntryRecord> {
+  const cleanParty = input.party_name?.trim();
+  if (!cleanParty) throw new Error("Party name is required");
+  if (!input.entry_date) throw new Error("Entry date is required");
+
+  const debit = Math.max(0, Number(input.debit_amount || 0));
+  const credit = Math.max(0, Number(input.credit_amount || 0));
+  if (debit <= 0 && credit <= 0) {
+    throw new Error("Enter a debit or credit amount greater than 0");
+  }
+
+  const { data, error } = await supabase
+    .from("party_ledger_entries")
+    .insert({
+      party_name: cleanParty,
+      entry_date: input.entry_date,
+      voucher_type: input.voucher_type,
+      voucher_ref: input.voucher_ref?.trim() || null,
+      narration: input.narration?.trim() || null,
+      debit_amount: debit,
+      credit_amount: credit,
+      payment_mode: input.payment_mode?.trim() || null,
+    })
+    .select("*")
+    .single();
+
+  if (error || !data) throw new Error(error?.message || "Failed to save ledger entry");
+  return {
+    id: data.id,
+    party_name: data.party_name,
+    entry_date: data.entry_date,
+    voucher_type: data.voucher_type as PartyLedgerVoucherType,
+    voucher_ref: data.voucher_ref,
+    narration: data.narration,
+    debit_amount: Number(data.debit_amount || 0),
+    credit_amount: Number(data.credit_amount || 0),
+    payment_mode: data.payment_mode,
+    created_at: data.created_at,
+  };
+}
+
+export async function deletePartyLedgerEntry(id: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("party_ledger_entries")
+    .delete()
+    .eq("id", id)
+    .select("id");
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
 }

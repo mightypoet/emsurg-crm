@@ -20,8 +20,10 @@ import {
 import { formatINR } from "@/lib/format";
 import {
   ConfigItem,
+  DistributorDirectoryEntry,
   DivisionName,
   InvoiceRecord,
+  PartyLedgerEntryRecord,
   PartyNameMapping,
   TallyDebtorLedger,
 } from "@/lib/types";
@@ -54,6 +56,8 @@ interface EmsurgAppProps {
   initialConfigItems: ConfigItem[];
   initialTallyLedgers?: TallyDebtorLedger[];
   initialPartyMappings?: PartyNameMapping[];
+  initialDistributorDirectory?: DistributorDirectoryEntry[];
+  initialPartyLedgerEntries?: PartyLedgerEntryRecord[];
 }
 
 const NAV_ITEMS: { key: NavPage; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -73,12 +77,20 @@ export function EmsurgApp({
   initialConfigItems,
   initialTallyLedgers = [],
   initialPartyMappings = [],
+  initialDistributorDirectory = [],
+  initialPartyLedgerEntries = [],
 }: EmsurgAppProps) {
   const [page, setPage] = useState<NavPage>("executive");
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(initialInvoices);
   const [configItems, setConfigItems] = useState<ConfigItem[]>(initialConfigItems);
   const [tallyLedgers, setTallyLedgers] = useState<TallyDebtorLedger[]>(initialTallyLedgers);
   const [partyMappings, setPartyMappings] = useState<PartyNameMapping[]>(initialPartyMappings);
+  const [distributorDirectory, setDistributorDirectory] = useState<DistributorDirectoryEntry[]>(
+    initialDistributorDirectory
+  );
+  const [partyLedgerEntries, setPartyLedgerEntries] = useState<PartyLedgerEntryRecord[]>(
+    initialPartyLedgerEntries
+  );
   const [importInitialLane, setImportInitialLane] = useState<"sales" | "tally">("sales");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -106,10 +118,12 @@ export function EmsurgApp({
   }, []);
 
   const refreshData = useCallback(async () => {
-    const [invRes, cfgRes, tallyRes] = await Promise.all([
+    const [invRes, cfgRes, tallyRes, dirRes, ledgerRes] = await Promise.all([
       fetch("/api/invoices", { cache: "no-store" }),
       fetch("/api/config?includeInactive=true", { cache: "no-store" }),
       fetch("/api/tally", { cache: "no-store" }),
+      fetch("/api/directory", { cache: "no-store" }),
+      fetch("/api/ledger-entries", { cache: "no-store" }),
     ]);
     if (invRes.ok) {
       const data = await invRes.json();
@@ -123,6 +137,14 @@ export function EmsurgApp({
       const data = await tallyRes.json();
       setTallyLedgers(data.ledgers ?? []);
       setPartyMappings(data.mappings ?? []);
+    }
+    if (dirRes.ok) {
+      const data = await dirRes.json();
+      setDistributorDirectory(data.entries ?? []);
+    }
+    if (ledgerRes.ok) {
+      const data = await ledgerRes.json();
+      setPartyLedgerEntries(data.entries ?? []);
     }
   }, []);
 
@@ -365,15 +387,23 @@ export function EmsurgApp({
           )}
 
           {page === "doctors" && (
-            <DoctorAnalyticsView invoices={invoices} configItems={configItems} />
+            <DoctorAnalyticsView
+              invoices={invoices}
+              configItems={configItems}
+              onRefresh={refreshData}
+            />
           )}
 
           {page === "institutes" && (
             <InstituteLedgerView
               invoices={invoices}
+              distributorDirectory={distributorDirectory}
+              tallyLedgers={tallyLedgers}
+              partyLedgerEntries={partyLedgerEntries}
               selectedInstituteId={selectedInstituteId}
               onSelectInstitute={setSelectedInstituteId}
               onOpenPayment={(inv) => setPaymentInvoice(inv)}
+              onRefresh={refreshData}
             />
           )}
 
@@ -397,7 +427,11 @@ export function EmsurgApp({
           )}
 
           {page === "config" && (
-            <ConfigListsView configItems={configItems} onRefresh={refreshData} />
+            <ConfigListsView
+              configItems={configItems}
+              distributorDirectory={distributorDirectory}
+              onRefresh={refreshData}
+            />
           )}
 
           {page === "import" && (

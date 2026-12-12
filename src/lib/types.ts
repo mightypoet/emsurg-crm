@@ -1,4 +1,4 @@
-export type DivisionName = "Arthroscopy" | "Bonesurg" | "NPWT";
+export type DivisionName = "Arthroscopy" | "Bonesurg" | "NPWT" | "Dialysis" | "MDL";
 
 export type ConfigCategory =
   | "institute"
@@ -9,6 +9,8 @@ export type ConfigCategory =
   | "sales_rep";
 
 export type PaymentMode = "NEFT" | "Cheque" | "Cash" | "UPI" | "Credit";
+
+export type DoctorPayoutStatus = "pending" | "paid" | "na";
 
 export interface ConfigItem {
   id: string;
@@ -66,6 +68,8 @@ export interface InvoiceRecord {
   pending_due: number;
   payment_mode: PaymentMode;
   payment_date: string | null;
+  doctor_payout: number;
+  doctor_payout_status: DoctorPayoutStatus;
   notes?: string | null;
   items: InvoiceItemRecord[];
   payments?: InvoicePaymentRecord[];
@@ -85,6 +89,8 @@ export interface InvoiceInput {
   paid_amount: number;
   payment_mode: PaymentMode;
   payment_date: string | null;
+  doctor_payout?: number;
+  doctor_payout_status?: DoctorPayoutStatus;
   items: {
     product_name: string;
     manufacturer: string;
@@ -104,6 +110,7 @@ export interface MonthlyMetric {
   billed: number;
   collected: number;
   due: number;
+  doctorPayout: number;
   efficiency: number;
 }
 
@@ -124,5 +131,35 @@ export interface PartyNameMapping {
   id: string;
   tally_party_name: string;
   crm_institute_name: string;
+  created_at: string;
+}
+
+export interface DistributorDirectoryEntry {
+  id: string;
+  party_name: string;
+  normalized_name?: string;
+  party_type: string;
+  division: string | null;
+  zone: string | null;
+  region: string | null;
+  poc_name: string | null;
+  poc_phone: string | null;
+  credit_days: number;
+  opening_balance_apr26: number;
+  updated_at: string;
+}
+
+export type PartyLedgerVoucherType = "Opening Balance" | "Receipt" | "Credit Note";
+
+export interface PartyLedgerEntryRecord {
+  id: string;
+  party_name: string;
+  entry_date: string;
+  voucher_type: PartyLedgerVoucherType;
+  voucher_ref: string | null;
+  narration: string | null;
+  debit_amount: number;
+  credit_amount: number;
+  payment_mode: string | null;
   created_at: string;
 }

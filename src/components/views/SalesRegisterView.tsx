@@ -331,7 +331,11 @@ export function SalesRegisterView({
                                 ? "bg-teal-50 text-teal-800"
                                 : inv.division === "Bonesurg"
                                 ? "bg-sky-50 text-sky-800"
-                                : "bg-amber-50 text-amber-800"
+                                : inv.division === "NPWT"
+                                ? "bg-amber-50 text-amber-800"
+                                : inv.division === "Dialysis"
+                                ? "bg-violet-50 text-violet-800"
+                                : "bg-rose-50 text-rose-800"
                             }`}
                           >
                             {inv.division}

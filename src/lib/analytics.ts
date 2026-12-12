@@ -1,5 +1,12 @@
 import { daysBetween, DIVISIONS, FY_MONTHS } from "./format";
-import { DivisionName, InvoiceRecord, MonthlyMetric } from "./types";
+import {
+  DistributorDirectoryEntry,
+  DivisionName,
+  InvoiceRecord,
+  MonthlyMetric,
+  PartyLedgerEntryRecord,
+  TallyDebtorLedger,
+} from "./types";
 
 export interface ExecutiveSummary {
   billed: number;
@@ -7,6 +14,9 @@ export interface ExecutiveSummary {
   due: number;
   baseAmount: number;
   crNote: number;
+  doctorPayout: number;
+  doctorPayoutPaid: number;
+  doctorPayoutPending: number;
   efficiency: number;
   invoiceCount: number;
   unitsSold: number;
@@ -16,6 +26,7 @@ export interface ExecutiveSummary {
     billed: number;
     collected: number;
     due: number;
+    doctorPayout: number;
     efficiency: number;
     invoiceCount: number;
     unitsSold: number;
@@ -37,16 +48,17 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
       billed: 0,
       collected: 0,
       due: 0,
+      doctorPayout: 0,
       efficiency: 0,
     });
   }
 
   const divMap = new Map<
     DivisionName,
-    { billed: number; collected: number; due: number; invoiceCount: number; unitsSold: number }
+    { billed: number; collected: number; due: number; doctorPayout: number; invoiceCount: number; unitsSold: number }
   >();
   for (const d of DIVISIONS) {
-    divMap.set(d, { billed: 0, collected: 0, due: 0, invoiceCount: 0, unitsSold: 0 });
+    divMap.set(d, { billed: 0, collected: 0, due: 0, doctorPayout: 0, invoiceCount: 0, unitsSold: 0 });
   }
 
   let billed = 0;
@@ -54,15 +66,24 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
   let due = 0;
   let baseAmount = 0;
   let crNote = 0;
+  let doctorPayout = 0;
+  let doctorPayoutPaid = 0;
+  let doctorPayoutPending = 0;
   let unitsSold = 0;
 
   for (const inv of invoices) {
     const qty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
+    const payout = Number(inv.doctor_payout || 0);
     billed += inv.net_total;
     collected += inv.paid_amount;
     due += inv.pending_due;
     baseAmount += inv.base_amount;
     crNote += inv.cr_note;
+    doctorPayout += payout;
+    if (payout > 0) {
+      if (inv.doctor_payout_status === "paid") doctorPayoutPaid += payout;
+      else doctorPayoutPending += payout;
+    }
     unitsSold += qty;
 
     const mEntry = byMonth.get(inv.month_key);
@@ -74,6 +95,7 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
       mEntry.billed += inv.net_total;
       mEntry.collected += inv.paid_amount;
       mEntry.due += inv.pending_due;
+      mEntry.doctorPayout += payout;
     }
 
     const dEntry = divMap.get(inv.division);
@@ -83,6 +105,7 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
       dEntry.billed += inv.net_total;
       dEntry.collected += inv.paid_amount;
       dEntry.due += inv.pending_due;
+      dEntry.doctorPayout += payout;
     }
   }
 
@@ -107,6 +130,9 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
     due,
     baseAmount,
     crNote,
+    doctorPayout,
+    doctorPayoutPaid,
+    doctorPayoutPending,
     efficiency: billed > 0 ? (collected / billed) * 100 : 0,
     invoiceCount: invoices.length,
     unitsSold,
@@ -121,6 +147,11 @@ export interface DoctorLeaderboardRow {
   billed: number;
   collected: number;
   due: number;
+  doctorPayout: number;
+  doctorPayoutPaid: number;
+  doctorPayoutPending: number;
+  payoutInvoiceIds: string[];
+  pendingPayoutInvoiceIds: string[];
   casesCount: number;
   unitsSold: number;
   avgCaseValue: number;
@@ -164,6 +195,11 @@ export function computeDoctorAnalytics(
       billed: number;
       collected: number;
       due: number;
+      doctorPayout: number;
+      doctorPayoutPaid: number;
+      doctorPayoutPending: number;
+      payoutInvoiceIds: string[];
+      pendingPayoutInvoiceIds: string[];
       casesCount: number;
       unitsSold: number;
       caseCounts: Map<string, number>;
@@ -174,6 +210,7 @@ export function computeDoctorAnalytics(
 
   for (const inv of filtered) {
     const qty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
+    const payout = Number(inv.doctor_payout || 0);
     if (!map.has(inv.doctor_id)) {
       const mMap = new Map<string, { cases: number; qty: number; billed: number }>();
       for (const m of activeMonths) {
@@ -185,6 +222,11 @@ export function computeDoctorAnalytics(
         billed: 0,
         collected: 0,
         due: 0,
+        doctorPayout: 0,
+        doctorPayoutPaid: 0,
+        doctorPayoutPending: 0,
+        payoutInvoiceIds: [],
+        pendingPayoutInvoiceIds: [],
         casesCount: 0,
         unitsSold: 0,
         caseCounts: new Map(),
@@ -197,6 +239,16 @@ export function computeDoctorAnalytics(
     rec.billed += inv.net_total;
     rec.collected += inv.paid_amount;
     rec.due += inv.pending_due;
+    rec.doctorPayout += payout;
+    if (payout > 0) {
+      rec.payoutInvoiceIds.push(inv.id);
+      if (inv.doctor_payout_status === "paid") {
+        rec.doctorPayoutPaid += payout;
+      } else {
+        rec.doctorPayoutPending += payout;
+        rec.pendingPayoutInvoiceIds.push(inv.id);
+      }
+    }
     rec.casesCount += 1;
     rec.unitsSold += qty;
     rec.caseCounts.set(inv.case_type_name, (rec.caseCounts.get(inv.case_type_name) ?? 0) + 1);
@@ -234,6 +286,11 @@ export function computeDoctorAnalytics(
         billed: r.billed,
         collected: r.collected,
         due: r.due,
+        doctorPayout: r.doctorPayout,
+        doctorPayoutPaid: r.doctorPayoutPaid,
+        doctorPayoutPending: r.doctorPayoutPending,
+        payoutInvoiceIds: r.payoutInvoiceIds,
+        pendingPayoutInvoiceIds: r.pendingPayoutInvoiceIds,
         casesCount: r.casesCount,
         unitsSold: r.unitsSold,
         avgCaseValue: r.casesCount > 0 ? r.billed / r.casesCount : 0,
@@ -588,4 +645,416 @@ export function computeProductAnalytics(invoices: InvoiceRecord[]): ProductAnaly
       .sort((a, b) => b.revenue - a.revenue),
     byCaseType: Array.from(caseMap.values()).sort((a, b) => b.billed - a.billed),
   };
+}
+
+export function normPartyKey(value: string): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+export function formatInvoiceNarration(inv: InvoiceRecord): string {
+  const itemSummary = (inv.items ?? [])
+    .filter((it) => it.product_name && it.product_name.trim() !== "")
+    .map((it) => `${it.product_name.trim()} ×${it.qty}`)
+    .join(", ");
+  const cleanCase =
+    inv.case_type_name &&
+    inv.case_type_name.trim() !== "" &&
+    inv.case_type_name.trim().toLowerCase() !== "unspecified"
+      ? inv.case_type_name.trim()
+      : "";
+  const prefix = cleanCase ? `${inv.division} • ${cleanCase}` : "CRM Sales";
+  return itemSummary ? `${prefix} — ${itemSummary}` : prefix;
+}
+
+export interface UnifiedPartySummary {
+  partyKey: string;
+  partyName: string;
+  partyType: string;
+  division: string;
+  zone: string;
+  region: string;
+  pocName: string;
+  pocPhone: string;
+  creditDays: number;
+  isDirectoryMapped: boolean;
+  openingBalance: number;
+  invoiceCount: number;
+  unitsSold: number;
+  billedBase: number;
+  billedNet: number;
+  crNote: number;
+  invoicePaid: number;
+  manualReceipts: number;
+  manualCreditNotes: number;
+  totalDebit: number;
+  totalCredit: number;
+  netClosingBalance: number;
+  tallyClosingBalance: number | null;
+  ageing: {
+    bucket0_30: number;
+    bucket31_60: number;
+    bucket61_90: number;
+    bucket90Plus: number;
+  };
+}
+
+export interface UnifiedLedgerEntry {
+  id: string;
+  source: "OPENING" | "INVOICE" | "CR_NOTE" | "INVOICE_PAYMENT" | "MANUAL_LEDGER";
+  manualEntryId?: string;
+  date: string;
+  voucherType: string;
+  voucherRef: string;
+  narration: string;
+  paymentMode: string;
+  doctorName: string;
+  debit: number;
+  credit: number;
+  runningBalance: number;
+  ageDays?: number;
+}
+
+export interface UnifiedPartyLedgerResult {
+  summary: UnifiedPartySummary;
+  directoryEntry: DistributorDirectoryEntry | null;
+  entries: UnifiedLedgerEntry[];
+  partyInvoices: InvoiceRecord[];
+}
+
+export interface UnifiedLedgerSources {
+  invoices: InvoiceRecord[];
+  distributorDirectory?: DistributorDirectoryEntry[];
+  tallyLedgers?: TallyDebtorLedger[];
+  partyLedgerEntries?: PartyLedgerEntryRecord[];
+  refDate?: string;
+}
+
+function resolveOpeningBalanceForParty(
+  partyKey: string,
+  dirEntry: DistributorDirectoryEntry | null,
+  tallyRows: TallyDebtorLedger[],
+  manualEntries: PartyLedgerEntryRecord[]
+): { openingBalance: number; hasManualOpening: boolean } {
+  const manualOpeningRows = manualEntries.filter((e) => e.voucher_type === "Opening Balance");
+  if (manualOpeningRows.length > 0) {
+    const manualOpening = manualOpeningRows.reduce(
+      (s, e) => s + Number(e.debit_amount || 0) - Number(e.credit_amount || 0),
+      0
+    );
+    return { openingBalance: manualOpening, hasManualOpening: true };
+  }
+  if (dirEntry && Number(dirEntry.opening_balance_apr26 || 0) !== 0) {
+    return { openingBalance: Number(dirEntry.opening_balance_apr26 || 0), hasManualOpening: false };
+  }
+  const tallyOpening = tallyRows
+    .filter((t) => normPartyKey(t.crm_institute_name || t.tally_party_name) === partyKey)
+    .reduce((s, t) => s + Number(t.opening_balance || 0), 0);
+  return {
+    openingBalance: dirEntry ? Number(dirEntry.opening_balance_apr26 || 0) || tallyOpening : tallyOpening,
+    hasManualOpening: false,
+  };
+}
+
+export function buildUnifiedPartyLedger(
+  partyNameOrKey: string,
+  sources: UnifiedLedgerSources
+): UnifiedPartyLedgerResult {
+  const refDate = sources.refDate || new Date().toISOString().slice(0, 10);
+  const targetKey = normPartyKey(partyNameOrKey);
+
+  const dirList = sources.distributorDirectory ?? [];
+  const tallyList = sources.tallyLedgers ?? [];
+  const manualList = sources.partyLedgerEntries ?? [];
+
+  const dirEntry = dirList.find((d) => normPartyKey(d.party_name) === targetKey) ?? null;
+  const partyInvoices = sources.invoices
+    .filter((inv) => normPartyKey(inv.institute_name) === targetKey)
+    .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.id.localeCompare(b.id));
+  const partyTallyRows = tallyList.filter(
+    (t) => normPartyKey(t.crm_institute_name || t.tally_party_name) === targetKey
+  );
+  const partyManualRows = manualList
+    .filter((e) => normPartyKey(e.party_name) === targetKey)
+    .sort((a, b) => a.entry_date.localeCompare(b.entry_date) || a.id.localeCompare(b.id));
+
+  const canonicalName =
+    dirEntry?.party_name ||
+    partyInvoices[0]?.institute_name ||
+    partyTallyRows[0]?.crm_institute_name ||
+    partyManualRows[0]?.party_name ||
+    partyNameOrKey;
+
+  const { openingBalance, hasManualOpening } = resolveOpeningBalanceForParty(
+    targetKey,
+    dirEntry,
+    partyTallyRows,
+    partyManualRows
+  );
+
+  interface RawUnifiedTx {
+    id: string;
+    source: UnifiedLedgerEntry["source"];
+    manualEntryId?: string;
+    date: string;
+    order: number;
+    voucherType: string;
+    voucherRef: string;
+    narration: string;
+    paymentMode: string;
+    doctorName: string;
+    debit: number;
+    credit: number;
+    ageDays?: number;
+  }
+
+  const raw: RawUnifiedTx[] = [];
+
+  if (!hasManualOpening && openingBalance !== 0) {
+    raw.push({
+      id: `op-${targetKey}`,
+      source: "OPENING",
+      date: "2026-04-01",
+      order: 0,
+      voucherType: "Opening Balance",
+      voucherRef: "OP-BAL-APR26",
+      narration: dirEntry
+        ? "Opening Balance (Distributor Directory • 01 Apr 2026)"
+        : "Opening Balance (Tally Brought Forward • 01 Apr 2026)",
+      paymentMode: "B/F",
+      doctorName: "—",
+      debit: openingBalance > 0 ? openingBalance : 0,
+      credit: openingBalance < 0 ? Math.abs(openingBalance) : 0,
+      ageDays: openingBalance > 0 ? daysBetween("2026-04-01", refDate) : 0,
+    });
+  }
+
+  let billedBase = 0;
+  let billedNet = 0;
+  let crNote = 0;
+  let invoicePaid = 0;
+  let unitsSold = 0;
+
+  const fifoDebits: { date: string; amount: number }[] = [];
+  if (!hasManualOpening && openingBalance > 0) {
+    fifoDebits.push({ date: "2026-04-01", amount: openingBalance });
+  }
+
+  for (const inv of partyInvoices) {
+    const qty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
+    unitsSold += qty;
+    billedBase += inv.base_amount;
+    billedNet += inv.net_total;
+    crNote += inv.cr_note;
+    invoicePaid += inv.paid_amount;
+
+    if (inv.base_amount > 0) {
+      fifoDebits.push({ date: inv.invoice_date, amount: inv.base_amount });
+    }
+
+    raw.push({
+      id: `inv-${inv.id}`,
+      source: "INVOICE",
+      date: inv.invoice_date,
+      order: 1,
+      voucherType: "Sales Invoice",
+      voucherRef: inv.invoice_no,
+      narration: formatInvoiceNarration(inv),
+      paymentMode: inv.payment_mode,
+      doctorName: inv.doctor_name || "—",
+      debit: inv.base_amount,
+      credit: 0,
+      ageDays: inv.pending_due > 0 ? daysBetween(inv.invoice_date, refDate) : 0,
+    });
+
+    if (inv.cr_note > 0) {
+      raw.push({
+        id: `cr-${inv.id}`,
+        source: "CR_NOTE",
+        date: inv.invoice_date,
+        order: 2,
+        voucherType: "Credit Note",
+        voucherRef: `CN/${inv.invoice_no}`,
+        narration: `Credit Note / Adjustment against ${inv.invoice_no}`,
+        paymentMode: "Credit Note",
+        doctorName: inv.doctor_name || "—",
+        debit: 0,
+        credit: inv.cr_note,
+      });
+    }
+
+    const payments = inv.payments ?? [];
+    let loggedPaySum = 0;
+    for (const pay of payments) {
+      loggedPaySum += Number(pay.amount || 0);
+      raw.push({
+        id: `pay-${pay.id}`,
+        source: "INVOICE_PAYMENT",
+        date: pay.payment_date,
+        order: 3,
+        voucherType: "Receipt",
+        voucherRef: inv.invoice_no,
+        narration: `Payment via ${pay.payment_mode}${pay.notes ? ` — ${pay.notes}` : ""}`,
+        paymentMode: pay.payment_mode,
+        doctorName: inv.doctor_name || "—",
+        debit: 0,
+        credit: Number(pay.amount || 0),
+      });
+    }
+
+    const unloggedPaid = Math.max(0, Number(inv.paid_amount || 0) - loggedPaySum);
+    if (unloggedPaid > 0.01) {
+      raw.push({
+        id: `pay-diff-${inv.id}`,
+        source: "INVOICE_PAYMENT",
+        date: inv.payment_date || inv.invoice_date,
+        order: 3,
+        voucherType: "Receipt",
+        voucherRef: inv.invoice_no,
+        narration: `Payment recorded on invoice (${inv.payment_mode})`,
+        paymentMode: inv.payment_mode,
+        doctorName: inv.doctor_name || "—",
+        debit: 0,
+        credit: unloggedPaid,
+      });
+    }
+  }
+
+  let manualReceipts = 0;
+  let manualCreditNotes = 0;
+  for (const m of partyManualRows) {
+    const debitAmt = Number(m.debit_amount || 0);
+    const creditAmt = Number(m.credit_amount || 0);
+    if (m.voucher_type === "Opening Balance" && debitAmt > 0) {
+      fifoDebits.push({ date: m.entry_date, amount: debitAmt });
+    } else if (m.voucher_type === "Receipt") {
+      manualReceipts += creditAmt;
+    } else if (m.voucher_type === "Credit Note") {
+      manualCreditNotes += creditAmt;
+    }
+
+    raw.push({
+      id: `manual-${m.id}`,
+      source: "MANUAL_LEDGER",
+      manualEntryId: m.id,
+      date: m.entry_date,
+      order: m.voucher_type === "Opening Balance" ? 0 : 4,
+      voucherType: m.voucher_type,
+      voucherRef: m.voucher_ref || (m.voucher_type === "Opening Balance" ? "OP-BAL-APR26" : "LEDGER"),
+      narration: m.narration || m.voucher_type,
+      paymentMode: m.payment_mode || "—",
+      doctorName: "—",
+      debit: debitAmt,
+      credit: creditAmt,
+      ageDays: m.voucher_type === "Opening Balance" && debitAmt > 0 ? daysBetween(m.entry_date, refDate) : undefined,
+    });
+  }
+
+  raw.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.voucherRef.localeCompare(b.voucherRef));
+
+  let running = 0;
+  let totalDebit = 0;
+  let totalCredit = 0;
+  const entries: UnifiedLedgerEntry[] = raw.map((tx) => {
+    totalDebit += tx.debit;
+    totalCredit += tx.credit;
+    running += tx.debit - tx.credit;
+    return {
+      id: tx.id,
+      source: tx.source,
+      manualEntryId: tx.manualEntryId,
+      date: tx.date,
+      voucherType: tx.voucherType,
+      voucherRef: tx.voucherRef,
+      narration: tx.narration,
+      paymentMode: tx.paymentMode,
+      doctorName: tx.doctorName,
+      debit: tx.debit,
+      credit: tx.credit,
+      runningBalance: running,
+      ageDays: tx.ageDays,
+    };
+  });
+
+  // FIFO Ageing allocation: apply total credits against chronological debits
+  fifoDebits.sort((a, b) => a.date.localeCompare(b.date));
+  let creditPool = totalCredit;
+  const ageing = { bucket0_30: 0, bucket31_60: 0, bucket61_90: 0, bucket90Plus: 0 };
+  for (const d of fifoDebits) {
+    const absorbed = Math.min(d.amount, creditPool);
+    creditPool = Math.max(0, creditPool - absorbed);
+    const remaining = d.amount - absorbed;
+    if (remaining > 0.01) {
+      const age = daysBetween(d.date, refDate);
+      if (age <= 30) ageing.bucket0_30 += remaining;
+      else if (age <= 60) ageing.bucket31_60 += remaining;
+      else if (age <= 90) ageing.bucket61_90 += remaining;
+      else ageing.bucket90Plus += remaining;
+    }
+  }
+
+  const tallyClosing =
+    partyTallyRows.length > 0
+      ? partyTallyRows.reduce((s, t) => s + Number(t.closing_balance || 0), 0)
+      : null;
+
+  const inferredDivision =
+    dirEntry?.division ||
+    (partyInvoices.length > 0 ? partyInvoices[0].division : partyTallyRows[0]?.zone_group || "Unassigned");
+
+  const summary: UnifiedPartySummary = {
+    partyKey: targetKey,
+    partyName: canonicalName,
+    partyType: dirEntry?.party_type || "Direct CRM Institute",
+    division: inferredDivision,
+    zone: dirEntry?.zone || partyTallyRows[0]?.zone_group || "—",
+    region: dirEntry?.region || "—",
+    pocName: dirEntry?.poc_name || "—",
+    pocPhone: dirEntry?.poc_phone || "—",
+    creditDays: dirEntry?.credit_days ?? 30,
+    isDirectoryMapped: Boolean(dirEntry),
+    openingBalance,
+    invoiceCount: partyInvoices.length,
+    unitsSold,
+    billedBase,
+    billedNet,
+    crNote,
+    invoicePaid,
+    manualReceipts,
+    manualCreditNotes,
+    totalDebit,
+    totalCredit,
+    netClosingBalance: totalDebit - totalCredit,
+    tallyClosingBalance: tallyClosing,
+    ageing,
+  };
+
+  return { summary, directoryEntry: dirEntry, entries, partyInvoices };
+}
+
+export function computeUnifiedPartySummaries(sources: UnifiedLedgerSources): UnifiedPartySummary[] {
+  const partyNamesByKey = new Map<string, string>();
+  for (const d of sources.distributorDirectory ?? []) {
+    const k = normPartyKey(d.party_name);
+    if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, d.party_name);
+  }
+  for (const inv of sources.invoices) {
+    const k = normPartyKey(inv.institute_name);
+    if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, inv.institute_name);
+  }
+  for (const m of sources.partyLedgerEntries ?? []) {
+    const k = normPartyKey(m.party_name);
+    if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, m.party_name);
+  }
+  for (const t of sources.tallyLedgers ?? []) {
+    const name = t.crm_institute_name || "";
+    const k = normPartyKey(name);
+    if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, name);
+  }
+
+  return Array.from(partyNamesByKey.values())
+    .map((name) => buildUnifiedPartyLedger(name, sources).summary)
+    .sort((a, b) => Math.max(b.totalDebit, b.netClosingBalance) - Math.max(a.totalDebit, a.netClosingBalance));
 }

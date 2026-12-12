@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2, X, CheckCircle2, Calculator } from "lucide-react";
 import { deriveFinancialMonth, DIVISIONS, formatINR, PAYMENT_MODES } from "@/lib/format";
-import { ConfigItem, DivisionName, InvoiceInput, InvoiceRecord, PaymentMode } from "@/lib/types";
+import { ConfigItem, DivisionName, DoctorPayoutStatus, InvoiceInput, InvoiceRecord, PaymentMode } from "@/lib/types";
 import { SearchableSelect, SelectOption } from "./SearchableSelect";
 
 interface LineItemDraft {
@@ -42,6 +42,8 @@ export function InvoiceFormModal({
   const [paidAmount, setPaidAmount] = useState<number>(0);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("Credit");
   const [paymentDate, setPaymentDate] = useState<string>("");
+  const [doctorPayout, setDoctorPayout] = useState<number>(0);
+  const [doctorPayoutStatus, setDoctorPayoutStatus] = useState<DoctorPayoutStatus>("na");
   const [items, setItems] = useState<LineItemDraft[]>([
     { key: "row-1", product_name: "", manufacturer: "", qty: 1, amount: 0 },
   ]);
@@ -63,6 +65,8 @@ export function InvoiceFormModal({
       setPaidAmount(editingInvoice.paid_amount);
       setPaymentMode(editingInvoice.payment_mode);
       setPaymentDate(editingInvoice.payment_date || "");
+      setDoctorPayout(editingInvoice.doctor_payout || 0);
+      setDoctorPayoutStatus(editingInvoice.doctor_payout_status || "na");
       setItems(
         editingInvoice.items.map((it, idx) => ({
           key: `edit-${it.id ?? idx}`,
@@ -84,6 +88,8 @@ export function InvoiceFormModal({
       setPaidAmount(0);
       setPaymentMode("Credit");
       setPaymentDate("");
+      setDoctorPayout(0);
+      setDoctorPayoutStatus("na");
       setItems([{ key: `row-${Date.now()}`, product_name: "", manufacturer: "", qty: 1, amount: 0 }]);
     }
   }, [open, editingInvoice, suggestedInvoiceNo]);
@@ -206,6 +212,8 @@ export function InvoiceFormModal({
       paid_amount: Number(paidAmount || 0),
       payment_mode: paymentMode,
       payment_date: paymentDate || null,
+      doctor_payout: Number(doctorPayout || 0),
+      doctor_payout_status: Number(doctorPayout || 0) > 0 ? (doctorPayoutStatus === "na" ? "pending" : doctorPayoutStatus) : "na",
       items: items.map((it) => ({
         product_name: it.product_name,
         manufacturer: it.manufacturer,
@@ -567,7 +575,7 @@ export function InvoiceFormModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Date</label>
                 <input
@@ -577,9 +585,36 @@ export function InvoiceFormModal({
                   className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-600"
                 />
               </div>
-              <div className="sm:col-span-2 flex items-end">
-                <div className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white flex items-center text-xs text-slate-500">
-                  Partial or follow-up settlements with UTR/remarks can be logged anytime via the <strong className="mx-1 text-slate-700">Pay</strong> button in the register.
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Doctor Payout (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={doctorPayout}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value));
+                    setDoctorPayout(val);
+                    if (val > 0 && doctorPayoutStatus === "na") setDoctorPayoutStatus("pending");
+                    if (val === 0) setDoctorPayoutStatus("na");
+                  }}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Payout Status</label>
+                <select
+                  value={doctorPayoutStatus}
+                  onChange={(e) => setDoctorPayoutStatus(e.target.value as DoctorPayoutStatus)}
+                  className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-teal-600"
+                >
+                  <option value="na">N/A (No Payout)</option>
+                  <option value="pending">Pending</option>
+                  <option value="paid">Paid</option>
+                </select>
+              </div>
+              <div className="flex items-end">
+                <div className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white flex items-center text-[11px] text-slate-500">
+                  Use <strong className="mx-1 text-slate-700">Pay</strong> in Register for part-receipts.
                 </div>
               </div>
             </div>

@@ -329,6 +329,8 @@ export function ImportExportView({
       paid_amount: Number(inv.paid_amount || 0),
       payment_mode: inv.payment_mode,
       payment_date: inv.payment_date,
+      doctor_payout: Number(inv.doctor_payout || 0),
+      doctor_payout_status: inv.doctor_payout_status,
       items: inv.items.map((it) => ({
         product_name: it.product_name,
         manufacturer: it.manufacturer,

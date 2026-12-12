@@ -23,6 +23,8 @@ interface ChatMessage {
 const STARTER_PROMPTS = [
   "Show division-wise revenue split as a pie chart",
   "Month-on-month billed vs collected graph for April to October 2026",
+  "Show total doctor payouts by surgeon",
+  "Top 10 parties by unified ledger closing balance",
   "Top 10 institutes by pending dues",
   "How many doctors performed REGENETEN or ANKLE cases and in what quantity?",
   "Top 20 doctors in Arthroscopy by sales value",

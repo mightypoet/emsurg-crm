@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   FileUp,
   Database,
+  Stethoscope,
 } from "lucide-react";
 import { computeExecutiveSummary } from "@/lib/analytics";
 import { downloadCSV, formatINR, formatPercent } from "@/lib/format";
@@ -49,6 +50,7 @@ export function ExecutiveDashboardView({
       "Net Billed (INR)",
       "Collected (INR)",
       "Pending Due (INR)",
+      "Doctor Payout (INR)",
       "Collection Efficiency (%)",
     ];
     const rows = summary.monthly.map((m) => [
@@ -60,6 +62,7 @@ export function ExecutiveDashboardView({
       m.billed,
       m.collected,
       m.due,
+      m.doctorPayout,
       m.efficiency.toFixed(1),
     ]);
     rows.push([
@@ -71,6 +74,7 @@ export function ExecutiveDashboardView({
       summary.billed,
       summary.collected,
       summary.due,
+      summary.doctorPayout,
       summary.efficiency.toFixed(1),
     ]);
     downloadCSV("EMSURG_FY26-27_Executive_Summary.csv", headers, rows);
@@ -131,8 +135,8 @@ export function ExecutiveDashboardView({
         </div>
       </div>
 
-      {/* Top 4 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* Top 5 KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -205,6 +209,23 @@ export function ExecutiveDashboardView({
             />
           </div>
         </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Total Doctor Payouts
+            </span>
+            <span className="w-9 h-9 rounded-lg bg-violet-50 text-violet-700 flex items-center justify-center">
+              <Stethoscope className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="mt-3 text-2xl font-bold text-violet-700 tabular-nums">
+            {formatINR(summary.doctorPayout)}
+          </div>
+          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
+            Paid {formatINR(summary.doctorPayoutPaid)} • Pending {formatINR(summary.doctorPayoutPending)}
+          </div>
+        </div>
       </div>
 
       {/* Interactive Charts Row */}
@@ -250,6 +271,7 @@ export function ExecutiveDashboardView({
                 <th className="py-3 px-4 text-right">Billed (₹)</th>
                 <th className="py-3 px-4 text-right">Collected (₹)</th>
                 <th className="py-3 px-4 text-right">Due (₹)</th>
+                <th className="py-3 px-4 text-right">Dr Payout (₹)</th>
                 <th className="py-3 px-4 text-right">Efficiency %</th>
               </tr>
             </thead>
@@ -286,6 +308,9 @@ export function ExecutiveDashboardView({
                     >
                       {formatINR(m.due)}
                     </td>
+                    <td className="py-2.5 px-4 text-right font-semibold text-violet-700 tabular-nums">
+                      {m.doctorPayout > 0 ? formatINR(m.doctorPayout) : "₹0"}
+                    </td>
                     <td className="py-2.5 px-4 text-right tabular-nums">
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
@@ -315,6 +340,7 @@ export function ExecutiveDashboardView({
                 <td className="py-3 px-4 text-right tabular-nums">{formatINR(summary.billed)}</td>
                 <td className="py-3 px-4 text-right tabular-nums text-emerald-300">{formatINR(summary.collected)}</td>
                 <td className="py-3 px-4 text-right tabular-nums text-rose-300">{formatINR(summary.due)}</td>
+                <td className="py-3 px-4 text-right tabular-nums text-violet-300">{formatINR(summary.doctorPayout)}</td>
                 <td className="py-3 px-4 text-right tabular-nums text-teal-300">{formatPercent(summary.efficiency)}</td>
               </tr>
             </tfoot>

@@ -136,6 +136,8 @@ const DIV_COLORS: Record<DivisionName, { stroke: string; bg: string; badge: stri
   Arthroscopy: { stroke: "#0f766e", bg: "bg-teal-600", badge: "bg-teal-50 text-teal-800 border-teal-200" },
   Bonesurg: { stroke: "#0284c7", bg: "bg-sky-600", badge: "bg-sky-50 text-sky-800 border-sky-200" },
   NPWT: { stroke: "#f59e0b", bg: "bg-amber-500", badge: "bg-amber-50 text-amber-800 border-amber-200" },
+  Dialysis: { stroke: "#7c3aed", bg: "bg-violet-600", badge: "bg-violet-50 text-violet-800 border-violet-200" },
+  MDL: { stroke: "#e11d48", bg: "bg-rose-600", badge: "bg-rose-50 text-rose-800 border-rose-200" },
 };
 
 export function DivisionSplitChart({ divisions, onSelectDivision }: DivisionSplitProps) {

@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { deriveFinancialMonth } from "./format";
 import { canonicalizeName, inferDivision, normalizePaymentMode } from "./normalize";
-import { DivisionName, PaymentMode } from "./types";
+import { DivisionName, DoctorPayoutStatus, PaymentMode } from "./types";
 
 export const ALL_MONTHLY_TABS_VALUE = "__ALL_MONTHLY__";
 
@@ -22,7 +22,9 @@ export type CrmFieldKey =
   | "paid_amount"
   | "due_amount"
   | "payment_mode"
-  | "payment_date";
+  | "payment_date"
+  | "doctor_payout"
+  | "doctor_payout_status";
 
 export const FIELD_DEFS: { key: CrmFieldKey; label: string; aliases: string[] }[] = [
   { key: "invoice_date", label: "Date", aliases: ["date", "invoicedate", "billdate", "saledate"] },
@@ -70,6 +72,16 @@ export const FIELD_DEFS: { key: CrmFieldKey; label: string; aliases: string[] }[
   },
   { key: "payment_mode", label: "Mode", aliases: ["mode", "paymentmode", "paymode"] },
   { key: "payment_date", label: "Payment Date", aliases: ["paymentdate", "paiddate", "recddate"] },
+  {
+    key: "doctor_payout",
+    label: "Doctor Payout",
+    aliases: ["doctorpayout", "drpayout", "payout", "doctorfee", "surgeonpayout", "commission"],
+  },
+  {
+    key: "doctor_payout_status",
+    label: "Payout Status",
+    aliases: ["payoutstatus", "doctorpayoutstatus", "drpayoutstatus"],
+  },
 ];
 
 export interface ExtractedItem {
@@ -95,6 +107,8 @@ export interface ExtractedInvoice {
   paid_amount: number;
   payment_mode: PaymentMode;
   payment_date: string | null;
+  doctor_payout: number;
+  doctor_payout_status: DoctorPayoutStatus;
   items: ExtractedItem[];
 }
 
@@ -357,6 +371,18 @@ export function extractGroupedInvoicesFromSheet(
     const hasDueCell = rawDueCell !== "" && rawDueCell !== null && rawDueCell !== undefined;
     const payModeRaw = String(getCell(row, "payment_mode") ?? "").trim();
     const payDate = parseExcelDate(getCell(row, "payment_date"));
+    const rawPayout = Math.max(0, parseNum(getCell(row, "doctor_payout")));
+    const rawPayoutStatus = String(getCell(row, "doctor_payout_status") ?? "")
+      .trim()
+      .toLowerCase();
+    const derivedPayoutStatus: DoctorPayoutStatus =
+      rawPayoutStatus === "paid"
+        ? "paid"
+        : rawPayoutStatus === "pending"
+        ? "pending"
+        : rawPayout > 0
+        ? "pending"
+        : "na";
 
     const lineAmount = rawAmount > 0 ? rawAmount : rawTotal > 0 ? rawTotal + rawCrNote : 0;
     const derivedPaid =
@@ -377,6 +403,20 @@ export function extractGroupedInvoicesFromSheet(
       });
       if (rawCrNote > 0) activeParent.cr_note += rawCrNote;
       if (derivedPaid > 0) activeParent.paid_amount += derivedPaid;
+      if (rawPayout > 0) {
+        activeParent.doctor_payout += rawPayout;
+        if (activeParent.doctor_payout_status === "na") {
+          activeParent.doctor_payout_status = derivedPayoutStatus === "na" ? "pending" : derivedPayoutStatus;
+        }
+      }
+      // Re-evaluate division if parent was previously defaulted and continuation reveals Dialysis/MDL
+      activeParent.division = inferDivision({
+        explicitDivision: divRaw,
+        manufacturer: `${activeParent.items.map((x) => x.manufacturer).join(" ")} ${canonMfr}`,
+        product: `${activeParent.items.map((x) => x.product_name).join(" ")} ${canonProduct}`,
+        caseType: activeParent.case_type,
+        fallback: activeParent.division,
+      });
       return;
     }
 
@@ -392,6 +432,19 @@ export function extractGroupedInvoicesFromSheet(
       });
       if (rawCrNote > 0) target.cr_note += rawCrNote;
       if (derivedPaid > 0) target.paid_amount += derivedPaid;
+      if (rawPayout > 0) {
+        target.doctor_payout += rawPayout;
+        if (target.doctor_payout_status === "na") {
+          target.doctor_payout_status = derivedPayoutStatus === "na" ? "pending" : derivedPayoutStatus;
+        }
+      }
+      target.division = inferDivision({
+        explicitDivision: divRaw,
+        manufacturer: `${target.items.map((x) => x.manufacturer).join(" ")} ${canonMfr}`,
+        product: `${target.items.map((x) => x.product_name).join(" ")} ${canonProduct}`,
+        caseType: target.case_type,
+        fallback: target.division,
+      });
       activeParent = target;
       return;
     }
@@ -436,6 +489,8 @@ export function extractGroupedInvoicesFromSheet(
       paid_amount: derivedPaid,
       payment_mode: normalizePaymentMode(payModeRaw),
       payment_date: payDate || (derivedPaid > 0 ? invoiceDate : null),
+      doctor_payout: rawPayout,
+      doctor_payout_status: derivedPayoutStatus,
       items: [
         {
           id: `${sheetName}-item-${idx}`,

@@ -30,6 +30,14 @@ const DIVISION_META: Record<DivisionName, { subtitle: string; badge: string }> =
     subtitle: "PICO 7, RENASYS Touch Canisters & Negative Pressure Wound Therapy Kits",
     badge: "bg-amber-500",
   },
+  Dialysis: {
+    subtitle: "DC Dry Citrate Powder, Bicarbonate Cartridges, Hemodialysis & Renal Care Consumables",
+    badge: "bg-violet-600",
+  },
+  MDL: {
+    subtitle: "MDL Diagnostics, Speciality Implants & Distributor Lines",
+    badge: "bg-rose-600",
+  },
 };
 
 export function DivisionDashboardView({
@@ -47,17 +55,29 @@ export function DivisionDashboardView({
     let billed = 0;
     let collected = 0;
     let due = 0;
+    let doctorPayout = 0;
+    let doctorPayoutPaid = 0;
+    let doctorPayoutPending = 0;
     let units = 0;
     for (const inv of divInvoices) {
       billed += inv.net_total;
       collected += inv.paid_amount;
       due += inv.pending_due;
+      const p = Number(inv.doctor_payout || 0);
+      doctorPayout += p;
+      if (p > 0) {
+        if (inv.doctor_payout_status === "paid") doctorPayoutPaid += p;
+        else doctorPayoutPending += p;
+      }
       units += inv.items.reduce((s, it) => s + it.qty, 0);
     }
     return {
       billed,
       collected,
       due,
+      doctorPayout,
+      doctorPayoutPaid,
+      doctorPayoutPending,
       units,
       cases: divInvoices.length,
       efficiency: billed > 0 ? (collected / billed) * 100 : 0,
@@ -80,13 +100,13 @@ export function DivisionDashboardView({
         </div>
 
         {/* Division Switcher */}
-        <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+        <div className="flex flex-wrap bg-white border border-slate-200 rounded-xl p-1 shadow-2xs gap-1">
           {DIVISIONS.map((div) => (
             <button
               key={div}
               type="button"
               onClick={() => onChangeDivision(div)}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 activeDivision === div
                   ? `${DIVISION_META[div].badge} text-white shadow-2xs`
                   : "text-slate-600 hover:bg-slate-100"
@@ -99,7 +119,7 @@ export function DivisionDashboardView({
       </div>
 
       {/* Division KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="text-[11px] font-bold uppercase text-slate-400">Division Billed</div>
           <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">{formatINR(stats.billed)}</div>
@@ -112,6 +132,11 @@ export function DivisionDashboardView({
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="text-[11px] font-bold uppercase text-slate-400">Pending Due</div>
           <div className="text-xl font-bold text-rose-700 tabular-nums mt-1">{formatINR(stats.due)}</div>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400">Doctor Payouts</div>
+          <div className="text-xl font-bold text-violet-700 tabular-nums mt-1">{formatINR(stats.doctorPayout)}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Pending {formatINR(stats.doctorPayoutPending)}</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="text-[11px] font-bold uppercase text-slate-400">Units Sold</div>

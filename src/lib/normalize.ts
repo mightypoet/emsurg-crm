@@ -93,11 +93,39 @@ export function inferDivision(params: {
   fallback?: DivisionName;
 }): DivisionName {
   const explicit = (params.explicitDivision || "").trim().toLowerCase();
+  if (explicit.includes("dialys")) return "Dialysis";
+  if (/\bmdl\b/i.test(explicit)) return "MDL";
   if (explicit.includes("npwt") || explicit.includes("wound")) return "NPWT";
   if (explicit.includes("bone") || explicit.includes("trauma")) return "Bonesurg";
   if (explicit.includes("arthro")) return "Arthroscopy";
 
   const blob = `${params.manufacturer || ""} ${params.product || ""} ${params.caseType || ""}`.toLowerCase();
+
+  // Dialysis products & keywords (check before Arthroscopy default)
+  if (
+    blob.includes("dialys") ||
+    blob.includes("dc - dry citrate") ||
+    blob.includes("dry citrate") ||
+    blob.includes("dc - powder") ||
+    blob.includes("dc - dry powder") ||
+    blob.includes("dc powder") ||
+    blob.includes("dry powder") ||
+    blob.includes("bicarb") ||
+    blob.includes("hemodialysis") ||
+    blob.includes("haemodialysis") ||
+    blob.includes("dialyzer") ||
+    blob.includes("dialyser") ||
+    blob.includes("av fistula") ||
+    blob.includes("citrate powder") ||
+    /\bdc\s*-\s*(powder|dry|citrate|bicarb|part)/i.test(blob)
+  ) {
+    return "Dialysis";
+  }
+
+  // MDL division keywords
+  if (/\bmdl\b/i.test(blob) || blob.includes("mdl-") || blob.includes("mdl ")) {
+    return "MDL";
+  }
 
   if (
     blob.includes("npwt") ||

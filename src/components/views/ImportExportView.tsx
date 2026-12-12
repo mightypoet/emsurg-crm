@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -14,6 +15,7 @@ import {
   Printer,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -42,6 +44,16 @@ import {
   parseSheetWithAutoHeader,
   TabExtractionSummary,
 } from "@/lib/rawSheetExtractor";
+import {
+  buildConfigResolver,
+  ConfigAliasRecord,
+  ConfigResolver,
+  findFuzzyCandidates,
+  inferDivisionFromItems,
+  ResolverCategory,
+  resolveNameWithConfig,
+  TypoSuggestion,
+} from "@/lib/normalize";
 import { ConfigItem, DivisionName, InvoiceRecord, PartyNameMapping, PaymentMode } from "@/lib/types";
 import { TallyUploaderLane } from "../TallyUploaderLane";
 
@@ -49,6 +61,7 @@ interface ImportExportViewProps {
   invoices: InvoiceRecord[];
   configItems?: ConfigItem[];
   partyMappings?: PartyNameMapping[];
+  configAliases?: ConfigAliasRecord[];
   initialLane?: "sales" | "tally";
   onImportDone: () => Promise<void>;
   onOpenInstituteLedger: (instituteId: string) => void;
@@ -57,10 +70,48 @@ interface ImportExportViewProps {
   seeding?: boolean;
 }
 
+function applyResolverToExtracted(
+  list: ExtractedInvoice[],
+  resolver: ConfigResolver
+): { invoices: ExtractedInvoice[]; autoNormalizedCount: number } {
+  let count = 0;
+  const normalized = list.map((inv) => {
+    const instRes = resolveNameWithConfig("institute", inv.institute_name, resolver);
+    if (instRes.autoNormalized) count++;
+    const docRes = resolveNameWithConfig("doctor", inv.doctor_name, resolver);
+    if (docRes.autoNormalized) count++;
+    const caseRes = resolveNameWithConfig("case_type", inv.case_type, resolver);
+    if (caseRes.autoNormalized) count++;
+
+    const nextItems = inv.items.map((it) => {
+      const mfrRes = resolveNameWithConfig("manufacturer", it.manufacturer, resolver);
+      if (mfrRes.autoNormalized) count++;
+      return mfrRes.value !== it.manufacturer ? { ...it, manufacturer: mfrRes.value } : it;
+    });
+
+    const nextDivision = inferDivisionFromItems(nextItems, {
+      caseType: caseRes.value,
+      fallback: inv.division,
+    });
+
+    return {
+      ...inv,
+      institute_name: instRes.value,
+      doctor_name: docRes.value,
+      case_type: caseRes.value,
+      division: nextDivision,
+      items: nextItems,
+    };
+  });
+
+  return { invoices: normalized, autoNormalizedCount: count };
+}
+
 export function ImportExportView({
   invoices,
   configItems = [],
   partyMappings = [],
+  configAliases = [],
   initialLane = "sales",
   onImportDone,
   onOpenInstituteLedger,
@@ -86,6 +137,43 @@ export function ImportExportView({
   const [tabSummaries, setTabSummaries] = useState<TabExtractionSummary[]>([]);
   const [extractedInvoices, setExtractedInvoices] = useState<ExtractedInvoice[]>([]);
   const [expandedPreviewIds, setExpandedPreviewIds] = useState<Set<string>>(new Set());
+  const [autoNormalizedCount, setAutoNormalizedCount] = useState(0);
+  const [localAliases, setLocalAliases] = useState<ConfigAliasRecord[]>(configAliases);
+  const [dismissedTypoIds, setDismissedTypoIds] = useState<Set<string>>(new Set());
+  const [selectedMergeTargets, setSelectedMergeTargets] = useState<Record<string, string>>({});
+  const [savingAliasId, setSavingAliasId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalAliases(configAliases);
+  }, [configAliases]);
+
+  const mergedAliases = useMemo(() => {
+    const out: ConfigAliasRecord[] = [...localAliases];
+    const seen = new Set(
+      out.map((a) => `${a.category}::${a.raw_name.trim().toLowerCase()}`)
+    );
+    for (const m of partyMappings) {
+      if (!m.tally_party_name || !m.crm_institute_name || m.tally_party_name.includes("::")) continue;
+      const k = `institute::${m.tally_party_name.trim().toLowerCase()}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push({
+          category: "institute",
+          raw_name: m.tally_party_name,
+          canonical_name: m.crm_institute_name,
+        });
+      }
+    }
+    return out;
+  }, [localAliases, partyMappings]);
+
+  const resolver = useMemo(
+    () => buildConfigResolver(configItems, mergedAliases),
+    [configItems, mergedAliases]
+  );
+
+  const resolverRef = React.useRef(resolver);
+  resolverRef.current = resolver;
 
   const [importing, setImporting] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
@@ -107,6 +195,143 @@ export function ImportExportView({
     [invoices]
   );
 
+  const typoSuggestions = useMemo<TypoSuggestion[]>(() => {
+    if (extractedInvoices.length === 0) return [];
+    const seen = new Map<
+      string,
+      { category: ResolverCategory; rawValue: string; occurrences: number }
+    >();
+
+    const recordValue = (category: ResolverCategory, raw: string) => {
+      const clean = raw.trim().replace(/\s+/g, " ");
+      if (!clean) return;
+      const res = resolveNameWithConfig(category, clean, resolver);
+      if (res.matched) return;
+      const id = `${category}::${clean.toLowerCase()}`;
+      if (dismissedTypoIds.has(id)) return;
+      const prev = seen.get(id);
+      if (prev) {
+        prev.occurrences += 1;
+      } else {
+        seen.set(id, { category, rawValue: clean, occurrences: 1 });
+      }
+    };
+
+    for (const inv of extractedInvoices) {
+      recordValue("institute", inv.institute_name);
+      recordValue("doctor", inv.doctor_name);
+      recordValue("case_type", inv.case_type);
+      for (const it of inv.items) {
+        recordValue("manufacturer", it.manufacturer);
+      }
+    }
+
+    const suggestions: TypoSuggestion[] = [];
+    for (const [id, entry] of seen.entries()) {
+      const matches = findFuzzyCandidates(entry.category, entry.rawValue, resolver, 0.72);
+      if (matches.length === 0) continue;
+      suggestions.push({
+        id,
+        category: entry.category,
+        rawValue: entry.rawValue,
+        suggestedTarget: matches[0].target,
+        alternatives: matches.map((m) => m.target),
+        score: matches[0].score,
+        occurrences: entry.occurrences,
+      });
+    }
+
+    return suggestions.sort((a, b) => b.score - a.score || b.occurrences - a.occurrences);
+  }, [extractedInvoices, resolver, dismissedTypoIds]);
+
+  const applyAliasesToStateAndSave = async (
+    merges: { id: string; category: ResolverCategory; raw_name: string; canonical_name: string }[]
+  ) => {
+    if (merges.length === 0) return;
+    setSavingAliasId(merges.length === 1 ? merges[0].id : "__ALL__");
+    setError(null);
+    try {
+      const mergeMap = new Map<string, string>();
+      for (const m of merges) {
+        mergeMap.set(`${m.category}::${m.raw_name.trim().toLowerCase()}`, m.canonical_name);
+      }
+
+      // 1. Update preview invoices immediately
+      setExtractedInvoices((prev) =>
+        prev.map((inv) => {
+          const instKey = `institute::${inv.institute_name.trim().toLowerCase()}`;
+          const docKey = `doctor::${inv.doctor_name.trim().toLowerCase()}`;
+          const caseKey = `case_type::${inv.case_type.trim().toLowerCase()}`;
+          const nextInst = mergeMap.get(instKey) ?? inv.institute_name;
+          const nextDoc = mergeMap.get(docKey) ?? inv.doctor_name;
+          const nextCase = mergeMap.get(caseKey) ?? inv.case_type;
+          const nextItems = inv.items.map((it) => {
+            const mfrKey = `manufacturer::${it.manufacturer.trim().toLowerCase()}`;
+            const nextMfr = mergeMap.get(mfrKey) ?? it.manufacturer;
+            return nextMfr !== it.manufacturer ? { ...it, manufacturer: nextMfr } : it;
+          });
+          const nextDivision = inferDivisionFromItems(nextItems, {
+            caseType: nextCase,
+            fallback: inv.division,
+          });
+          return {
+            ...inv,
+            institute_name: nextInst,
+            doctor_name: nextDoc,
+            case_type: nextCase,
+            division: nextDivision,
+            items: nextItems,
+          };
+        })
+      );
+
+      // 2. Update local alias state immediately so suggestion disappears right away
+      setLocalAliases((prev) => {
+        const next = [...prev];
+        for (const m of merges) {
+          next.push({
+            category: m.category,
+            raw_name: m.raw_name,
+            canonical_name: m.canonical_name,
+          });
+        }
+        return next;
+      });
+
+      // 3. Persist in Supabase (party_name_mappings) for all future uploads
+      const res = await fetch("/api/config/aliases", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          aliases: merges.map((m) => ({
+            category: m.category,
+            raw_name: m.raw_name,
+            canonical_name: m.canonical_name,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to save spelling alias");
+      if (Array.isArray(data.aliases)) {
+        setLocalAliases(data.aliases);
+      }
+      await onImportDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save alias mapping");
+    } finally {
+      setSavingAliasId(null);
+    }
+  };
+
+  const handleDismissTypoAsNew = (id: string) => {
+    setDismissedTypoIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
+
   // Extract raw headers / rows when workbook or selectedSheet changes
   useEffect(() => {
     if (!workbook || !selectedSheet) {
@@ -125,8 +350,12 @@ export function ImportExportView({
         workbook,
         defaultDivision
       );
+      const resolved = applyResolverToExtracted(allInvoices, resolverRef.current);
       setTabSummaries(summaries);
-      setExtractedInvoices(allInvoices);
+      setExtractedInvoices(resolved.invoices);
+      setAutoNormalizedCount(resolved.autoNormalizedCount);
+      setDismissedTypoIds(new Set());
+      setSelectedMergeTargets({});
       return;
     }
 
@@ -161,14 +390,18 @@ export function ImportExportView({
       defaultDivision,
       selectedSheet
     );
-    setExtractedInvoices(grouped);
+    const resolved = applyResolverToExtracted(grouped, resolverRef.current);
+    setExtractedInvoices(resolved.invoices);
+    setAutoNormalizedCount(resolved.autoNormalizedCount);
+    setDismissedTypoIds(new Set());
+    setSelectedMergeTargets({});
     setTabSummaries([
       {
         tabName: selectedSheet,
         isMonthly: isMonthlySheetName(selectedSheet),
-        invoiceCount: grouped.length,
-        itemCount: grouped.reduce((s, inv) => s + inv.items.length, 0),
-        status: grouped.length > 0 ? "extracted" : "empty",
+        invoiceCount: resolved.invoices.length,
+        itemCount: resolved.invoices.reduce((s, inv) => s + inv.items.length, 0),
+        status: resolved.invoices.length > 0 ? "extracted" : "empty",
       },
     ]);
   }, [workbook, selectedSheet, rawSheetRows, columnMap, defaultDivision]);
@@ -796,6 +1029,137 @@ export function ImportExportView({
                 </div>
               </div>
             </div>
+
+            {autoNormalizedCount > 0 && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-teal-600 shrink-0" />
+                <span>
+                  Smart Spelling Resolver auto-matched <strong>{autoNormalizedCount}</strong> case/spacing/dot &amp; saved alias variations against Master Config Lists.
+                </span>
+              </div>
+            )}
+
+            {/* Possible Typos Detected Review Card */}
+            {typoSuggestions.length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-amber-950 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      Possible Typos Detected ({typoSuggestions.length})
+                    </h3>
+                    <p className="text-[11px] text-amber-800 mt-0.5">
+                      Merge spelling typos into existing standardized names before committing—approved fixes save permanently as aliases for future uploads.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingAliasId !== null}
+                    onClick={() =>
+                      applyAliasesToStateAndSave(
+                        typoSuggestions.map((t) => ({
+                          id: t.id,
+                          category: t.category,
+                          raw_name: t.rawValue,
+                          canonical_name: selectedMergeTargets[t.id] || t.suggestedTarget,
+                        }))
+                      )
+                    }
+                    className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-bold shadow-2xs cursor-pointer shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {savingAliasId === "__ALL__"
+                      ? "Saving All..."
+                      : `Approve All Merges (${typoSuggestions.length})`}
+                  </button>
+                </div>
+
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
+                  {typoSuggestions.map((t) => {
+                    const chosenTarget = selectedMergeTargets[t.id] || t.suggestedTarget;
+                    const catLabel =
+                      t.category === "institute"
+                        ? "Institute"
+                        : t.category === "doctor"
+                        ? "Doctor"
+                        : t.category === "manufacturer"
+                        ? "Manufacturer"
+                        : "Case Type";
+                    const allCatChoices = Array.from(
+                      new Set([...t.alternatives, ...resolver.candidates[t.category]])
+                    );
+
+                    return (
+                      <div
+                        key={t.id}
+                        className="bg-white rounded-lg border border-amber-200 px-3 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px] uppercase shrink-0">
+                            {catLabel}
+                          </span>
+                          <span className="font-bold text-rose-700 line-through decoration-rose-300">
+                            &ldquo;{t.rawValue}&rdquo;
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            ({t.occurrences}× • {Math.round(t.score * 100)}% match)
+                          </span>
+                          <span className="text-slate-400 font-bold">→</span>
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+                            <span className="text-[11px] text-slate-500 whitespace-nowrap">Merge into</span>
+                            <select
+                              value={chosenTarget}
+                              onChange={(e) =>
+                                setSelectedMergeTargets((prev) => ({
+                                  ...prev,
+                                  [t.id]: e.target.value,
+                                }))
+                              }
+                              className="h-8 px-2 rounded-lg border border-teal-300 bg-teal-50/50 text-xs font-bold text-teal-900 max-w-[240px]"
+                            >
+                              {allCatChoices.map((cand) => (
+                                <option key={cand} value={cand}>
+                                  {cand}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={savingAliasId !== null}
+                            onClick={() =>
+                              applyAliasesToStateAndSave([
+                                {
+                                  id: t.id,
+                                  category: t.category,
+                                  raw_name: t.rawValue,
+                                  canonical_name: chosenTarget,
+                                },
+                              ])
+                            }
+                            className="min-h-[36px] sm:min-h-0 flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {savingAliasId === t.id ? "Merging..." : "Merge"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingAliasId !== null}
+                            onClick={() => handleDismissTypoAsNew(t.id)}
+                            className="min-h-[36px] sm:min-h-0 flex-1 sm:flex-initial inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            + Add as New
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="text-xs text-slate-600">

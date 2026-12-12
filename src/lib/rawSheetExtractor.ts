@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { deriveFinancialMonth } from "./format";
-import { canonicalizeName, inferDivision, normalizePaymentMode } from "./normalize";
+import { canonicalizeName, inferDivision, inferDivisionFromItems, normalizePaymentMode } from "./normalize";
 import { DivisionName, DoctorPayoutStatus, PaymentMode } from "./types";
 
 export const ALL_MONTHLY_TABS_VALUE = "__ALL_MONTHLY__";
@@ -409,13 +409,11 @@ export function extractGroupedInvoicesFromSheet(
           activeParent.doctor_payout_status = derivedPayoutStatus === "na" ? "pending" : derivedPayoutStatus;
         }
       }
-      // Re-evaluate division if parent was previously defaulted and continuation reveals Dialysis/MDL
-      activeParent.division = inferDivision({
+      // Re-evaluate division across all line items of this invoice
+      activeParent.division = inferDivisionFromItems(activeParent.items, {
         explicitDivision: divRaw,
-        manufacturer: `${activeParent.items.map((x) => x.manufacturer).join(" ")} ${canonMfr}`,
-        product: `${activeParent.items.map((x) => x.product_name).join(" ")} ${canonProduct}`,
         caseType: activeParent.case_type,
-        fallback: activeParent.division,
+        fallback: defaultDivision,
       });
       return;
     }
@@ -438,12 +436,10 @@ export function extractGroupedInvoicesFromSheet(
           target.doctor_payout_status = derivedPayoutStatus === "na" ? "pending" : derivedPayoutStatus;
         }
       }
-      target.division = inferDivision({
+      target.division = inferDivisionFromItems(target.items, {
         explicitDivision: divRaw,
-        manufacturer: `${target.items.map((x) => x.manufacturer).join(" ")} ${canonMfr}`,
-        product: `${target.items.map((x) => x.product_name).join(" ")} ${canonProduct}`,
         caseType: target.case_type,
-        fallback: target.division,
+        fallback: defaultDivision,
       });
       activeParent = target;
       return;

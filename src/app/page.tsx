@@ -1,6 +1,7 @@
 import React from "react";
 import { EmsurgApp } from "@/components/EmsurgApp";
 import {
+  listConfigAliases,
   listConfigItems,
   listDistributorDirectory,
   listInvoices,
@@ -18,6 +19,7 @@ export default async function HomePage() {
     configItems,
     tallyLedgers,
     partyMappings,
+    configAliases,
     distributorDirectory,
     partyLedgerEntries,
   ] = await Promise.all([
@@ -25,6 +27,7 @@ export default async function HomePage() {
     listConfigItems(undefined, true),
     listTallyLedgers(),
     listPartyMappings(),
+    listConfigAliases(),
     listDistributorDirectory(),
     listPartyLedgerEntries(),
   ]);
@@ -35,6 +38,7 @@ export default async function HomePage() {
       initialConfigItems={configItems}
       initialTallyLedgers={tallyLedgers}
       initialPartyMappings={partyMappings}
+      initialConfigAliases={configAliases}
       initialDistributorDirectory={distributorDirectory}
       initialPartyLedgerEntries={partyLedgerEntries}
     />

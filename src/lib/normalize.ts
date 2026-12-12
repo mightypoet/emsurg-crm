@@ -52,6 +52,9 @@ const KNOWN_MANUFACTURER_ALIASES: Record<string, string> = {
   "m.j. surgical": "MJ Surgical",
   conmed: "ConMed",
   stryker: "Stryker",
+  dc: "DC",
+  npwt: "NPWT",
+  mdl: "MDL",
 };
 
 export function canonicalizeName(category: ConfigCategory, raw: string): string {
@@ -85,6 +88,286 @@ export function canonicalizeName(category: ConfigCategory, raw: string): string 
   return cleaned;
 }
 
+export function stripKey(value: string): string {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+export type ResolverCategory = "institute" | "doctor" | "manufacturer" | "case_type";
+
+export interface ConfigAliasRecord {
+  id?: string;
+  category: ResolverCategory;
+  raw_name: string;
+  canonical_name: string;
+  created_at?: string;
+}
+
+export interface TypoSuggestion {
+  id: string;
+  category: ResolverCategory;
+  rawValue: string;
+  suggestedTarget: string;
+  alternatives: string[];
+  score: number;
+  occurrences: number;
+}
+
+export interface ConfigResolver {
+  exactMap: Record<ResolverCategory, Map<string, string>>;
+  strippedMap: Record<ResolverCategory, Map<string, string>>;
+  candidates: Record<ResolverCategory, string[]>;
+}
+
+const GENERIC_STOPWORDS = new Set([
+  "hospital",
+  "hospitals",
+  "medical",
+  "centre",
+  "center",
+  "clinic",
+  "institute",
+  "nursing",
+  "home",
+  "multispeciality",
+  "multispecialty",
+  "superspecialty",
+  "superspeciality",
+  "healthcare",
+  "surgical",
+  "surgicals",
+  "pvt",
+  "ltd",
+  "dr",
+]);
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  let curr = new Array<number>(n + 1);
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n];
+}
+
+function significantTokens(value: string): string[] {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && !GENERIC_STOPWORDS.has(t));
+}
+
+function parseDoctorSignature(name: string): { initials: string[]; surname: string } {
+  const clean = name
+    .replace(/^dr\.?\s*/i, "")
+    .replace(/[^a-z0-9\s]/gi, " ")
+    .toLowerCase()
+    .trim();
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { initials: [], surname: "" };
+  if (parts.length === 1) return { initials: [], surname: parts[0] };
+  return {
+    initials: parts.slice(0, -1).map((p) => p[0]),
+    surname: parts[parts.length - 1],
+  };
+}
+
+export function computeNameSimilarity(
+  category: ResolverCategory,
+  rawName: string,
+  candidateName: string
+): number {
+  const sA = stripKey(rawName);
+  const sB = stripKey(candidateName);
+  if (!sA || !sB) return 0;
+  if (sA === sB) return 1;
+
+  // Avoid false fuzzy merges on short clinical codes like ACL vs PCL, TA vs NA, DC vs DR
+  if (Math.max(sA.length, sB.length) <= 4) return 0;
+
+  if (category === "doctor") {
+    const sigA = parseDoctorSignature(rawName);
+    const sigB = parseDoctorSignature(candidateName);
+    if (sigA.initials.length > 0 && sigB.initials.length > 0) {
+      if (sigA.initials[0] !== sigB.initials[0]) return 0;
+    }
+    if (sigA.surname.length >= 3 && sigB.surname.length >= 3) {
+      const sDist = levenshtein(sigA.surname, sigB.surname);
+      const sMax = Math.max(sigA.surname.length, sigB.surname.length);
+      const surnameSim = 1 - sDist / sMax;
+      if (surnameSim < 0.6) return 0;
+      return surnameSim;
+    }
+  }
+
+  const fullDist = levenshtein(sA, sB);
+  const fullSim = 1 - fullDist / Math.max(sA.length, sB.length);
+
+  const tokA = significantTokens(rawName);
+  const tokB = significantTokens(candidateName);
+  if (tokA.length > 0 && tokB.length > 0) {
+    const coreA = tokA.join("");
+    const coreB = tokB.join("");
+    if (Math.max(coreA.length, coreB.length) <= 3) return fullSim;
+    const coreDist = levenshtein(coreA, coreB);
+    const coreSim = 1 - coreDist / Math.max(coreA.length, coreB.length);
+
+    // Require meaningful core similarity so "Apollo Hospital" doesn't match "Medica Hospital"
+    if (coreSim < 0.58) return 0;
+    return Math.max(coreSim, fullSim);
+  }
+
+  return fullSim;
+}
+
+export function buildConfigResolver(
+  configItems: { category: string; name: string; is_active?: number; is_archived?: boolean }[],
+  aliases: ConfigAliasRecord[] = []
+): ConfigResolver {
+  const cats: ResolverCategory[] = ["institute", "doctor", "manufacturer", "case_type"];
+  const exactMap = {
+    institute: new Map<string, string>(),
+    doctor: new Map<string, string>(),
+    manufacturer: new Map<string, string>(),
+    case_type: new Map<string, string>(),
+  };
+  const strippedMap = {
+    institute: new Map<string, string>(),
+    doctor: new Map<string, string>(),
+    manufacturer: new Map<string, string>(),
+    case_type: new Map<string, string>(),
+  };
+  const candidateSets = {
+    institute: new Set<string>(),
+    doctor: new Set<string>(),
+    manufacturer: new Set<string>(),
+    case_type: new Set<string>(),
+  };
+
+  for (const item of configItems) {
+    if (item.is_archived || item.is_active === 0) continue;
+    const cat = item.category as ResolverCategory;
+    if (!cats.includes(cat)) continue;
+    const clean = item.name.trim().replace(/\s+/g, " ");
+    if (!clean) continue;
+    candidateSets[cat].add(clean);
+    exactMap[cat].set(clean.toLowerCase(), clean);
+    const sk = stripKey(clean);
+    if (sk && !strippedMap[cat].has(sk)) {
+      strippedMap[cat].set(sk, clean);
+    }
+  }
+
+  for (const al of aliases) {
+    const cat = al.category;
+    if (!cats.includes(cat)) continue;
+    const raw = al.raw_name?.trim();
+    const target = al.canonical_name?.trim();
+    if (!raw || !target) continue;
+    candidateSets[cat].add(target);
+    exactMap[cat].set(raw.toLowerCase(), target);
+    const sk = stripKey(raw);
+    if (sk) {
+      strippedMap[cat].set(sk, target);
+    }
+  }
+
+  return {
+    exactMap,
+    strippedMap,
+    candidates: {
+      institute: Array.from(candidateSets.institute).sort((a, b) => a.localeCompare(b)),
+      doctor: Array.from(candidateSets.doctor).sort((a, b) => a.localeCompare(b)),
+      manufacturer: Array.from(candidateSets.manufacturer).sort((a, b) => a.localeCompare(b)),
+      case_type: Array.from(candidateSets.case_type).sort((a, b) => a.localeCompare(b)),
+    },
+  };
+}
+
+export function resolveNameWithConfig(
+  category: ResolverCategory,
+  rawName: string,
+  resolver: ConfigResolver
+): { value: string; matched: boolean; autoNormalized: boolean } {
+  const cleaned = rawName.trim().replace(/\s+/g, " ");
+  if (!cleaned) return { value: "", matched: false, autoNormalized: false };
+
+  const exact = resolver.exactMap[category].get(cleaned.toLowerCase());
+  if (exact) {
+    return { value: exact, matched: true, autoNormalized: exact !== rawName.trim() };
+  }
+
+  const sk = stripKey(cleaned);
+  if (sk) {
+    const byStripped = resolver.strippedMap[category].get(sk);
+    if (byStripped) {
+      return { value: byStripped, matched: true, autoNormalized: byStripped !== rawName.trim() };
+    }
+  }
+
+  // Fallback to deterministic canonicalizer
+  const canon = canonicalizeName(category, cleaned);
+  const canonStripped = resolver.strippedMap[category].get(stripKey(canon));
+  if (canonStripped) {
+    return {
+      value: canonStripped,
+      matched: true,
+      autoNormalized: canonStripped !== rawName.trim(),
+    };
+  }
+
+  return { value: canon || cleaned, matched: false, autoNormalized: (canon || cleaned) !== rawName.trim() };
+}
+
+export function findFuzzyCandidates(
+  category: ResolverCategory,
+  rawName: string,
+  resolver: ConfigResolver,
+  threshold = 0.72
+): { target: string; score: number }[] {
+  const candidates = resolver.candidates[category];
+  if (!candidates || candidates.length === 0) return [];
+  const scored: { target: string; score: number }[] = [];
+  for (const cand of candidates) {
+    const score = computeNameSimilarity(category, rawName, cand);
+    if (score >= threshold) {
+      scored.push({ target: cand, score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || a.target.localeCompare(b.target));
+  return scored.slice(0, 5);
+}
+
+const ARTHROSCOPY_MFR_REGEX =
+  /\b(smith(?:\s*(?:&|and)\s*nephew)?|s\s*&\s*n|osteocare|osteo\s*care|local|m\.?\s*j\.?\s*surgical|\bmj)\b/i;
+
+const DIALYSIS_MFR_REGEX = /\b(dialysis|dc|fluid|fresenius|consumables)\b/i;
+
+const MDL_MFR_REGEX =
+  /\b(mdl|needle|tecres|tecrecs|tecrec|kypho|cure\s*surgicals?|teknimed|cell\s*surg|cellsurg|medicine|extra|raw\s*material|euro\s*screw)\b/i;
+
+const BONESURG_MFR_REGEX = /\b(bonesurg|medbone)\b/i;
+
+export function isArthroscopyManufacturer(raw?: string): boolean {
+  const s = (raw || "").trim();
+  if (!s) return false;
+  return ARTHROSCOPY_MFR_REGEX.test(s);
+}
+
 export function inferDivision(params: {
   explicitDivision?: string;
   manufacturer?: string;
@@ -99,83 +382,195 @@ export function inferDivision(params: {
   if (explicit.includes("bone") || explicit.includes("trauma")) return "Bonesurg";
   if (explicit.includes("arthro")) return "Arthroscopy";
 
-  const blob = `${params.manufacturer || ""} ${params.product || ""} ${params.caseType || ""}`.toLowerCase();
+  const mfr = (params.manufacturer || "").trim().toLowerCase();
+  const prod = (params.product || "").trim().toLowerCase();
+  const ct = (params.caseType || "").trim().toLowerCase();
+  const mfrAndProd = `${mfr} ${prod}`.trim();
+  const fullBlob = `${mfr} ${prod} ${ct}`.trim();
 
-  // Dialysis products & keywords (check before Arthroscopy default)
+  // 1. Dialysis (brands & consumables checked first)
   if (
-    blob.includes("dialys") ||
-    blob.includes("dc - dry citrate") ||
-    blob.includes("dry citrate") ||
-    blob.includes("dc - powder") ||
-    blob.includes("dc - dry powder") ||
-    blob.includes("dc powder") ||
-    blob.includes("dry powder") ||
-    blob.includes("bicarb") ||
-    blob.includes("hemodialysis") ||
-    blob.includes("haemodialysis") ||
-    blob.includes("dialyzer") ||
-    blob.includes("dialyser") ||
-    blob.includes("av fistula") ||
-    blob.includes("citrate powder") ||
-    /\bdc\s*-\s*(powder|dry|citrate|bicarb|part)/i.test(blob)
+    DIALYSIS_MFR_REGEX.test(mfr) ||
+    mfrAndProd.includes("dialys") ||
+    mfrAndProd.includes("dialyser") ||
+    mfrAndProd.includes("dialyzer") ||
+    mfrAndProd.includes("dc - dry citrate") ||
+    mfrAndProd.includes("dry citrate") ||
+    mfrAndProd.includes("dc - powder") ||
+    mfrAndProd.includes("dc - dry powder") ||
+    mfrAndProd.includes("dc powder") ||
+    mfrAndProd.includes("dry powder") ||
+    mfrAndProd.includes("bicarb") ||
+    mfrAndProd.includes("bi bag") ||
+    mfrAndProd.includes("bibag") ||
+    mfrAndProd.includes("dextrose") ||
+    mfrAndProd.includes("potassium free") ||
+    mfrAndProd.includes("citrosteril") ||
+    mfrAndProd.includes("diasafe") ||
+    mfrAndProd.includes("blood tubing") ||
+    mfrAndProd.includes("citric acid") ||
+    mfrAndProd.includes("sodium hypo") ||
+    mfrAndProd.includes("formalin") ||
+    mfrAndProd.includes("diakit") ||
+    mfrAndProd.includes("diaclean") ||
+    mfrAndProd.includes("on & off") ||
+    mfrAndProd.includes("aquasurg") ||
+    mfrAndProd.includes("low calcium") ||
+    mfrAndProd.includes("calcium free") ||
+    mfrAndProd.includes("calcium anhydrous") ||
+    mfrAndProd.includes("magnesium chloride") ||
+    mfrAndProd.includes("acetic acid") ||
+    mfrAndProd.includes("sodium chloride") ||
+    mfrAndProd.includes("hemodialysis") ||
+    mfrAndProd.includes("haemodialysis") ||
+    mfrAndProd.includes("av fistula") ||
+    mfrAndProd.includes("citrate powder") ||
+    /\bdc\s*-\s*(powder|dry|citrate|bicarb|part)/i.test(mfrAndProd)
   ) {
     return "Dialysis";
   }
 
-  // MDL division keywords
-  if (/\bmdl\b/i.test(blob) || blob.includes("mdl-") || blob.includes("mdl ")) {
-    return "MDL";
-  }
-
+  // 2. NPWT (checked before Arthroscopy because Smith & Nephew also supplies NPWT Canister/PICO/RENASYS)
   if (
-    blob.includes("npwt") ||
-    blob.includes("pico") ||
-    blob.includes("renasys") ||
-    blob.includes("canister") ||
-    blob.includes("wound care") ||
-    blob.includes("foam dressing")
+    /\bnpwt\b/i.test(fullBlob) ||
+    mfrAndProd.includes("pico") ||
+    mfrAndProd.includes("renasys") ||
+    mfrAndProd.includes("canister") ||
+    mfrAndProd.includes("wound care") ||
+    mfrAndProd.includes("foam dressing") ||
+    /(premium|economy)\s+(small|medium|large)\s+kit/i.test(prod)
   ) {
     return "NPWT";
   }
 
+  // 3. Bonesurg
   if (
-    blob.includes("bonesurg") ||
-    blob.includes("locking plate") ||
-    blob.includes("lcp") ||
-    blob.includes("pfna") ||
-    blob.includes("dhs") ||
-    blob.includes("bipolar") ||
-    blob.includes("nail") ||
-    blob.includes("trauma") ||
-    blob.includes("distal radius") ||
-    blob.includes("proximal tibia") ||
-    blob.includes("prosthesis")
+    BONESURG_MFR_REGEX.test(mfr) ||
+    mfrAndProd.includes("bonesurg") ||
+    mfrAndProd.includes("locking plate") ||
+    /\b(lcp|pfna|dhs)\b/i.test(mfrAndProd) ||
+    mfrAndProd.includes("bipolar") ||
+    mfrAndProd.includes("distal radius") ||
+    mfrAndProd.includes("proximal tibia") ||
+    mfrAndProd.includes("prosthesis") ||
+    (!MDL_MFR_REGEX.test(mfr) && mfrAndProd.includes("trauma")) ||
+    ((!mfr || BONESURG_MFR_REGEX.test(mfr)) && /bone\s*graft/i.test(prod))
   ) {
     return "Bonesurg";
   }
 
+  // 4. MDL (manufacturers and MDL spine/interventional/needle/cement/biopsy product keywords)
   if (
-    blob.includes("smith") ||
-    blob.includes("regeneten") ||
-    blob.includes("healicoil") ||
-    blob.includes("ultrabutton") ||
-    blob.includes("endobutton") ||
-    blob.includes("biosure") ||
-    blob.includes("fast-fix") ||
-    blob.includes("q-fix") ||
-    blob.includes("footprint") ||
-    blob.includes("acl") ||
-    blob.includes("menisc") ||
-    blob.includes("shoulder") ||
-    blob.includes("mpfl") ||
-    blob.includes("acj") ||
-    blob.includes("ankle") ||
-    blob.includes("arthro")
+    MDL_MFR_REGEX.test(mfr) ||
+    /\bmdl\b/i.test(fullBlob) ||
+    fullBlob.includes("mdl-") ||
+    fullBlob.includes("mdl ") ||
+    prod.includes("pickup needle") ||
+    prod.includes("jamblu") ||
+    prod.includes("jamble") ||
+    prod.includes("jamshidi") ||
+    prod.includes("osteo j") ||
+    prod.includes("huber needle") ||
+    prod.includes("bone marrow needle") ||
+    /\billy\b/i.test(prod) ||
+    prod.includes("chemoport") ||
+    prod.includes("mendec") ||
+    prod.includes("cemex") ||
+    prod.includes("kypho") ||
+    /guardian\s+(cement|cannula|needle|balloon|passing)/i.test(prod) ||
+    prod.includes("redura") ||
+    prod.includes("opacity") ||
+    prod.includes("highv") ||
+    /\bmis\s+(screw|poly|rod)/i.test(prod) ||
+    prod.includes("anyplus") ||
+    prod.includes("peek cage") ||
+    prod.includes("baguera") ||
+    prod.includes("romeo 2") ||
+    prod.includes("cement filler") ||
+    prod.includes("cell surg") ||
+    prod.includes("round drape") ||
+    prod.includes("inside drape") ||
+    prod.includes("bionic screw")
+  ) {
+    return "MDL";
+  }
+
+  // 5. Arthroscopy strictly maps to these 4 manufacturers: Smith (Smith & Nephew, Smith), Osteocare, Local, MJ Surgical
+  if (isArthroscopyManufacturer(mfr)) {
+    return "Arthroscopy";
+  }
+
+  // Any other non-empty manufacturer that didn't match Dialysis / NPWT / Bonesurg / the 4 Arthroscopy brands tags as MDL (never Arthroscopy)
+  if (mfr) {
+    return "MDL";
+  }
+
+  // Manufacturer missing: inspect product/case keywords
+  if (
+    prod.includes("regeneten") ||
+    prod.includes("healicoil") ||
+    prod.includes("ultrabutton") ||
+    prod.includes("endobutton") ||
+    prod.includes("biosure") ||
+    prod.includes("fast-fix") ||
+    prod.includes("q-fix") ||
+    prod.includes("footprint") ||
+    /\b(acl|pcl|mpfl|acj|menisc|shoulder|ankle|arthro)\b/i.test(`${prod} ${ct}`)
   ) {
     return "Arthroscopy";
   }
 
   return params.fallback ?? "Arthroscopy";
+}
+
+export function inferDivisionFromItems(
+  items: { manufacturer?: string | null; product_name?: string | null; amount?: number | null }[],
+  options?: {
+    explicitDivision?: string;
+    caseType?: string;
+    fallback?: DivisionName;
+  }
+): DivisionName {
+  const explicit = (options?.explicitDivision || "").trim();
+  if (explicit) {
+    return inferDivision({
+      explicitDivision: explicit,
+      manufacturer: items.map((i) => i.manufacturer || "").join(" "),
+      product: items.map((i) => i.product_name || "").join(" "),
+      caseType: options?.caseType,
+      fallback: options?.fallback,
+    });
+  }
+
+  if (!items || items.length === 0) {
+    return inferDivision({ caseType: options?.caseType, fallback: options?.fallback });
+  }
+
+  const scores = new Map<DivisionName, { amount: number; count: number }>();
+  for (const it of items) {
+    const div = inferDivision({
+      manufacturer: it.manufacturer || "",
+      product: it.product_name || "",
+      caseType: options?.caseType,
+      fallback: options?.fallback,
+    });
+    const prev = scores.get(div) ?? { amount: 0, count: 0 };
+    prev.amount += Math.max(0, Number(it.amount || 0));
+    prev.count += 1;
+    scores.set(div, prev);
+  }
+
+  let winner: DivisionName = options?.fallback ?? "Arthroscopy";
+  let bestAmount = -1;
+  let bestCount = -1;
+  for (const [div, s] of scores.entries()) {
+    if (s.amount > bestAmount || (s.amount === bestAmount && s.count > bestCount)) {
+      winner = div;
+      bestAmount = s.amount;
+      bestCount = s.count;
+    }
+  }
+  return winner;
 }
 
 export function normalizePaymentMode(raw?: string): PaymentMode {

@@ -18,6 +18,7 @@ import {
   Landmark,
 } from "lucide-react";
 import { formatINR } from "@/lib/format";
+import { ConfigAliasRecord } from "@/lib/normalize";
 import {
   ConfigItem,
   DistributorDirectoryEntry,
@@ -56,6 +57,7 @@ interface EmsurgAppProps {
   initialConfigItems: ConfigItem[];
   initialTallyLedgers?: TallyDebtorLedger[];
   initialPartyMappings?: PartyNameMapping[];
+  initialConfigAliases?: ConfigAliasRecord[];
   initialDistributorDirectory?: DistributorDirectoryEntry[];
   initialPartyLedgerEntries?: PartyLedgerEntryRecord[];
 }
@@ -77,6 +79,7 @@ export function EmsurgApp({
   initialConfigItems,
   initialTallyLedgers = [],
   initialPartyMappings = [],
+  initialConfigAliases = [],
   initialDistributorDirectory = [],
   initialPartyLedgerEntries = [],
 }: EmsurgAppProps) {
@@ -85,6 +88,7 @@ export function EmsurgApp({
   const [configItems, setConfigItems] = useState<ConfigItem[]>(initialConfigItems);
   const [tallyLedgers, setTallyLedgers] = useState<TallyDebtorLedger[]>(initialTallyLedgers);
   const [partyMappings, setPartyMappings] = useState<PartyNameMapping[]>(initialPartyMappings);
+  const [configAliases, setConfigAliases] = useState<ConfigAliasRecord[]>(initialConfigAliases);
   const [distributorDirectory, setDistributorDirectory] = useState<DistributorDirectoryEntry[]>(
     initialDistributorDirectory
   );
@@ -118,10 +122,11 @@ export function EmsurgApp({
   }, []);
 
   const refreshData = useCallback(async () => {
-    const [invRes, cfgRes, tallyRes, dirRes, ledgerRes] = await Promise.all([
+    const [invRes, cfgRes, tallyRes, aliasRes, dirRes, ledgerRes] = await Promise.all([
       fetch("/api/invoices", { cache: "no-store" }),
       fetch("/api/config?includeInactive=true", { cache: "no-store" }),
       fetch("/api/tally", { cache: "no-store" }),
+      fetch("/api/config/aliases", { cache: "no-store" }),
       fetch("/api/directory", { cache: "no-store" }),
       fetch("/api/ledger-entries", { cache: "no-store" }),
     ]);
@@ -137,6 +142,10 @@ export function EmsurgApp({
       const data = await tallyRes.json();
       setTallyLedgers(data.ledgers ?? []);
       setPartyMappings(data.mappings ?? []);
+    }
+    if (aliasRes.ok) {
+      const data = await aliasRes.json();
+      setConfigAliases(data.aliases ?? []);
     }
     if (dirRes.ok) {
       const data = await dirRes.json();
@@ -478,6 +487,7 @@ export function EmsurgApp({
               invoices={invoices}
               configItems={configItems}
               partyMappings={partyMappings}
+              configAliases={configAliases}
               initialLane={importInitialLane}
               onImportDone={refreshData}
               onNavigateTallyTab={() => navigateToPage("tally")}

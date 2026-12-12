@@ -1,5 +1,15 @@
 import { deriveFinancialMonth } from "./format";
-import { canonicalizeName, inferDivision, normalizePaymentMode } from "./normalize";
+import {
+  buildConfigResolver,
+  canonicalizeName,
+  ConfigAliasRecord,
+  inferDivision,
+  inferDivisionFromItems,
+  normalizePaymentMode,
+  ResolverCategory,
+  resolveNameWithConfig,
+  stripKey,
+} from "./normalize";
 import { getSeedMetaMap } from "./seed";
 import { supabase } from "./supabase";
 import {
@@ -926,9 +936,10 @@ export async function importGroupedInvoices(
     };
   }
 
-  // Load existing config_items + existing invoices (paginated) in parallel
-  const [cfgRes, existingInvRows] = await Promise.all([
-    supabase.from("config_items").select("category, name, normalized_name").range(0, 4999),
+  // Load existing config_items + config_aliases + existing invoices (paginated) in parallel
+  const [cfgRes, aliasList, existingInvRows] = await Promise.all([
+    supabase.from("config_items").select("category, name, normalized_name, is_archived").range(0, 4999),
+    listConfigAliases(),
     (async () => {
       const all: { id: string; invoice_no: string }[] = [];
       let from = 0;
@@ -950,20 +961,58 @@ export async function importGroupedInvoices(
 
   if (cfgRes.error) throw new Error(cfgRes.error.message);
 
+  const resolver = buildConfigResolver(
+    (cfgRes.data ?? []).map((c) => ({
+      category: c.category,
+      name: c.name,
+      is_archived: Boolean(c.is_archived),
+    })),
+    aliasList
+  );
+
   const existingCfgMap = new Map<string, string>();
+  const existingStrippedMap = new Map<string, string>();
   for (const c of cfgRes.data ?? []) {
     existingCfgMap.set(`${c.category}::${String(c.normalized_name || c.name).toLowerCase()}`, c.name);
+    const sk = stripKey(c.name);
+    if (sk && !existingStrippedMap.has(`${c.category}::${sk}`)) {
+      existingStrippedMap.set(`${c.category}::${sk}`, c.name);
+    }
+  }
+  for (const al of aliasList) {
+    existingCfgMap.set(`${al.category}::${al.raw_name.trim().toLowerCase()}`, al.canonical_name);
+    const sk = stripKey(al.raw_name);
+    if (sk) {
+      existingStrippedMap.set(`${al.category}::${sk}`, al.canonical_name);
+    }
   }
 
+  const resolverCats = new Set<string>(["institute", "doctor", "manufacturer", "case_type"]);
   const newConfigBatch: { category: ConfigCategory; name: string; is_archived: boolean }[] = [];
   const registerConfig = (category: ConfigCategory, rawName: string): string => {
-    const canon = canonicalizeName(category, rawName);
+    const trimmed = rawName.trim().replace(/\s+/g, " ");
+    if (!trimmed) return rawName;
+
+    if (resolverCats.has(category)) {
+      const resolved = resolveNameWithConfig(category as ResolverCategory, trimmed, resolver);
+      if (resolved.matched) return resolved.value;
+    }
+
+    const canon = canonicalizeName(category, trimmed);
     if (!canon) return rawName;
     const key = `${category}::${canon.toLowerCase()}`;
-    const found = existingCfgMap.get(key);
-    if (found) return found;
+    const foundExact = existingCfgMap.get(key);
+    if (foundExact) return foundExact;
+
+    const sk = stripKey(canon);
+    if (sk) {
+      const foundStripped = existingStrippedMap.get(`${category}::${sk}`);
+      if (foundStripped) return foundStripped;
+    }
+
     if (autoCreate) {
       existingCfgMap.set(key, canon);
+      if (sk) existingStrippedMap.set(`${category}::${sk}`, canon);
       newConfigBatch.push({ category, name: canon, is_archived: false });
       createdConfigs.push({ category, name: canon });
     }
@@ -1259,7 +1308,85 @@ export async function listPartyMappings(): Promise<PartyNameMapping[]> {
     .order("tally_party_name", { ascending: true });
 
   if (error) throw new Error(error.message);
-  return (data ?? []) as PartyNameMapping[];
+  return ((data ?? []) as PartyNameMapping[]).filter((r) => !r.tally_party_name.includes("::"));
+}
+
+const VALID_ALIAS_CATS = new Set<ResolverCategory>([
+  "institute",
+  "doctor",
+  "manufacturer",
+  "case_type",
+]);
+
+export async function listConfigAliases(): Promise<ConfigAliasRecord[]> {
+  const { data, error } = await supabase
+    .from("party_name_mappings")
+    .select("*")
+    .order("tally_party_name", { ascending: true });
+
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as PartyNameMapping[];
+  const out: ConfigAliasRecord[] = [];
+  for (const r of rows) {
+    if (!r.tally_party_name || !r.crm_institute_name) continue;
+    const sepIdx = r.tally_party_name.indexOf("::");
+    if (sepIdx > 0) {
+      const cat = r.tally_party_name.slice(0, sepIdx) as ResolverCategory;
+      const rawName = r.tally_party_name.slice(sepIdx + 2).trim();
+      if (VALID_ALIAS_CATS.has(cat) && rawName) {
+        out.push({
+          id: r.id,
+          category: cat,
+          raw_name: rawName,
+          canonical_name: r.crm_institute_name,
+          created_at: r.created_at,
+        });
+      }
+    } else {
+      out.push({
+        id: r.id,
+        category: "institute",
+        raw_name: r.tally_party_name.trim(),
+        canonical_name: r.crm_institute_name,
+        created_at: r.created_at,
+      });
+    }
+  }
+  return out;
+}
+
+export async function saveConfigAliases(
+  aliases: { category: ResolverCategory; raw_name: string; canonical_name: string }[]
+): Promise<{ savedCount: number; aliases: ConfigAliasRecord[] }> {
+  if (!aliases || aliases.length === 0) {
+    return { savedCount: 0, aliases: await listConfigAliases() };
+  }
+
+  const deduped = new Map<string, { tally_party_name: string; crm_institute_name: string }>();
+  for (const a of aliases) {
+    if (!VALID_ALIAS_CATS.has(a.category)) continue;
+    const rawClean = a.raw_name.trim().replace(/\s+/g, " ");
+    const canonClean = a.canonical_name.trim().replace(/\s+/g, " ");
+    if (!rawClean || !canonClean) continue;
+    const storageKey = a.category === "institute" ? rawClean : `${a.category}::${rawClean}`;
+    deduped.set(storageKey.toLowerCase(), {
+      tally_party_name: storageKey,
+      crm_institute_name: canonClean,
+    });
+  }
+
+  const payloads = Array.from(deduped.values());
+  if (payloads.length > 0) {
+    const { error } = await supabase
+      .from("party_name_mappings")
+      .upsert(payloads, { onConflict: "tally_party_name" });
+    if (error) throw new Error(error.message);
+  }
+
+  return {
+    savedCount: payloads.length,
+    aliases: await listConfigAliases(),
+  };
 }
 
 export interface TallyLedgerUpsertInput {
@@ -1391,11 +1518,7 @@ export async function retagExistingDivisions(): Promise<{
   const updates: { id: string; division: DivisionName; invoice_no: string; from: DivisionName }[] = [];
 
   for (const inv of invoices) {
-    const prodBlob = inv.items.map((it) => it.product_name).join(" ");
-    const mfrBlob = inv.items.map((it) => it.manufacturer).join(" ");
-    const inferred = inferDivision({
-      product: prodBlob,
-      manufacturer: mfrBlob,
+    const inferred = inferDivisionFromItems(inv.items, {
       caseType: inv.case_type_name,
       fallback: inv.division,
     });

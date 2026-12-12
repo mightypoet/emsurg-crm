@@ -85,6 +85,7 @@ export function ConfigListsView({
   const [editName, setEditName] = useState("");
   const [busy, setBusy] = useState(false);
   const [retagging, setRetagging] = useState(false);
+  const [cleaningDoctors, setCleaningDoctors] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Distributor Directory states
@@ -147,6 +148,31 @@ export function ConfigListsView({
       });
     } finally {
       setRetagging(false);
+    }
+  };
+
+  const handleCleanNonSurgicalDoctors = async () => {
+    setCleaningDoctors(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/admin/clean-non-surgical-doctors", {
+        method: "POST",
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to clean Dialysis/MDL doctor tags");
+      setMessage({
+        type: "ok",
+        text: `Cleanup complete: scanned ${data.scannedCount} invoices, cleared forward-filled Doctor/Case on ${data.updatedCount} non-surgical invoices (Dialysis: ${data.byDivision?.Dialysis ?? 0}, MDL: ${data.byDivision?.MDL ?? 0}).`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed to clean Dialysis/MDL doctor tags",
+      });
+    } finally {
+      setCleaningDoctors(false);
     }
   };
 
@@ -428,15 +454,27 @@ export function ConfigListsView({
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={retagging}
-          onClick={handleRetagDivisions}
-          className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-violet-300 bg-violet-50 hover:bg-violet-100 text-xs font-bold text-violet-900 cursor-pointer disabled:opacity-60 shadow-2xs w-full sm:w-auto"
-        >
-          <RefreshCw className={`w-4 h-4 ${retagging ? "animate-spin" : ""}`} />
-          {retagging ? "Re-Tagging Divisions..." : "Re-Tag Divisions on Existing Invoices"}
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            disabled={retagging}
+            onClick={handleRetagDivisions}
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-violet-300 bg-violet-50 hover:bg-violet-100 text-xs font-bold text-violet-900 cursor-pointer disabled:opacity-60 shadow-2xs w-full sm:w-auto"
+          >
+            <RefreshCw className={`w-4 h-4 ${retagging ? "animate-spin" : ""}`} />
+            {retagging ? "Re-Tagging Divisions..." : "Re-Tag Divisions on Existing Invoices"}
+          </button>
+
+          <button
+            type="button"
+            disabled={cleaningDoctors}
+            onClick={handleCleanNonSurgicalDoctors}
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900 cursor-pointer disabled:opacity-60 shadow-2xs w-full sm:w-auto"
+          >
+            <RefreshCw className={`w-4 h-4 ${cleaningDoctors ? "animate-spin" : ""}`} />
+            {cleaningDoctors ? "Cleaning Dialysis/MDL..." : "Clean Non-Surgical Doctors"}
+          </button>
+        </div>
       </div>
 
       {/* Top Section Switcher */}

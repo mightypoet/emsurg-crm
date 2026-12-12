@@ -343,8 +343,6 @@ export function extractGroupedInvoicesFromSheet(
 
   let lastDate = defaultDateFromSheetName(sheetName);
   let lastInstitute = "Apollo Hospital";
-  let lastDoctor = "Dr S Pal";
-  let lastCaseType = "ACL";
   let lastSalesRep = "Rahul Sen";
 
   rows.forEach((row, idx) => {
@@ -359,9 +357,14 @@ export function extractGroupedInvoicesFromSheet(
     const repRaw = String(getCell(row, "sales_rep") ?? "").trim();
     const divRaw = String(getCell(row, "division") ?? "").trim();
 
+    const cleanOpt = (s: string) => {
+      const t = s.trim();
+      return !t || ["-", "--", "na", "n/a", "nil", "none"].includes(t.toLowerCase()) ? "" : t;
+    };
     const canonProduct = canonicalizeName("product", prodRaw);
     const mfrRaw = String(getCell(row, "manufacturer") ?? "").trim();
-    const canonMfr = canonicalizeName("manufacturer", mfrRaw || "Smith & Nephew");
+    const cleanMfr = cleanOpt(mfrRaw);
+    const canonMfr = cleanMfr ? canonicalizeName("manufacturer", cleanMfr) : "";
     const qty = Math.max(1, parseNum(getCell(row, "qty")) || 1);
     const rawAmount = parseNum(getCell(row, "amount"));
     const rawTotal = parseNum(getCell(row, "total_amount"));
@@ -448,14 +451,14 @@ export function extractGroupedInvoicesFromSheet(
     // 3. New parent invoice (non-empty Invoice No, or first row on sheet with no prior parent)
     const invoiceDate = parsedDate || lastDate;
     const instituteName = canonicalizeName("institute", instRaw || lastInstitute);
-    const doctorName = canonicalizeName("doctor", docRaw || lastDoctor);
-    const caseType = canonicalizeName("case_type", caseRaw || lastCaseType);
+    const cleanDoc = cleanOpt(docRaw);
+    const cleanCase = cleanOpt(caseRaw);
+    const doctorName = cleanDoc ? canonicalizeName("doctor", cleanDoc) : "";
+    const caseType = cleanCase ? canonicalizeName("case_type", cleanCase) : "";
     const salesRep = canonicalizeName("sales_rep", repRaw || lastSalesRep);
 
     lastDate = invoiceDate;
     lastInstitute = instituteName;
-    lastDoctor = doctorName;
-    lastCaseType = caseType;
     lastSalesRep = salesRep;
 
     const { financialMonth } = deriveFinancialMonth(invoiceDate);

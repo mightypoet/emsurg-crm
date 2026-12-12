@@ -189,8 +189,20 @@ export function InvoiceFormModal({
     e.preventDefault();
     setError(null);
 
-    if (!invoiceNo.trim() || !invoiceDate || !instituteName || !doctorName || !caseType || !salesRep) {
-      setError("Please complete all required Invoice Header fields from the Master Config Lists.");
+    const requiresClinicalDetails =
+      division === "Arthroscopy" || division === "Bonesurg" || division === "NPWT";
+    if (
+      !invoiceNo.trim() ||
+      !invoiceDate ||
+      !instituteName ||
+      !salesRep ||
+      (requiresClinicalDetails && (!doctorName || !caseType))
+    ) {
+      setError(
+        requiresClinicalDetails
+          ? "Please complete all required Invoice Header fields from the Master Config Lists."
+          : "Please complete Invoice No, Date, Institute, and Sales Rep (Doctor & Case Type are optional for Dialysis/MDL)."
+      );
       return;
     }
 
@@ -336,7 +348,7 @@ export function InvoiceFormModal({
 
                 <SearchableSelect
                   label="Case Type"
-                  required
+                  required={division === "Arthroscopy" || division === "Bonesurg" || division === "NPWT"}
                   options={caseTypeOptions}
                   value={caseType}
                   onChange={(v) => setCaseType(String(v))}
@@ -355,11 +367,11 @@ export function InvoiceFormModal({
 
                 <SearchableSelect
                   label="Doctor Name"
-                  required
+                  required={division === "Arthroscopy" || division === "Bonesurg" || division === "NPWT"}
                   options={doctorOptions}
                   value={doctorName}
                   onChange={(v) => setDoctorName(String(v))}
-                  placeholder="Search surgeon..."
+                  placeholder="Search surgeon (optional for Dialysis/MDL)..."
                 />
 
                 <SearchableSelect

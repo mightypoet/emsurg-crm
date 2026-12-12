@@ -778,8 +778,6 @@ export function groupRawRowsToInvoices(
 
   let lastDate = "2026-04-01";
   let lastInstitute = "Apollo Hospital";
-  let lastDoctor = "Dr S Pal";
-  let lastCaseType = "ACL";
   let lastSalesRep = "Rahul Sen";
 
   for (let i = 0; i < rows.length; i++) {
@@ -789,7 +787,8 @@ export function groupRawRowsToInvoices(
 
     const invNoRaw = r.invoice_no?.trim() || "";
     const canonProduct = canonicalizeName("product", prodRaw);
-    const canonMfr = canonicalizeName("manufacturer", r.manufacturer || "Smith & Nephew");
+    const cleanMfr = (r.manufacturer || "").trim();
+    const canonMfr = cleanMfr ? canonicalizeName("manufacturer", cleanMfr) : "";
     const qty = Math.max(1, Number(r.qty || 1));
     const amount = Math.max(0, Number(r.amount || 0));
     const crNote = Math.max(0, Number(r.cr_note || 0));
@@ -837,14 +836,18 @@ export function groupRawRowsToInvoices(
 
     const invDate = r.invoice_date?.trim() || lastDate;
     const inst = canonicalizeName("institute", r.institute?.trim() || lastInstitute);
-    const doc = canonicalizeName("doctor", r.doctor?.trim() || lastDoctor);
-    const caseType = canonicalizeName("case_type", r.case_type?.trim() || lastCaseType);
+    const cleanOpt = (s?: string) => {
+      const t = (s || "").trim();
+      return !t || ["-", "--", "na", "n/a", "nil", "none"].includes(t.toLowerCase()) ? "" : t;
+    };
+    const rawDoc = cleanOpt(r.doctor);
+    const rawCase = cleanOpt(r.case_type);
+    const doc = rawDoc ? canonicalizeName("doctor", rawDoc) : "";
+    const caseType = rawCase ? canonicalizeName("case_type", rawCase) : "";
     const salesRep = canonicalizeName("sales_rep", r.sales_rep?.trim() || lastSalesRep);
 
     lastDate = invDate;
     lastInstitute = inst;
-    lastDoctor = doc;
-    lastCaseType = caseType;
     lastSalesRep = salesRep;
 
     const division = inferDivision({
@@ -1546,6 +1549,150 @@ export async function retagExistingDivisions(): Promise<{
     scannedCount: invoices.length,
     updatedCount: updates.length,
     changes: updates.map((u) => ({ invoice_no: u.invoice_no, from: u.from, to: u.division })),
+  };
+}
+
+// --- CLEAN POLLUTED NON-SURGICAL DOCTORS / CASE TYPES (Dialysis & MDL) ---
+
+const SURGICAL_CASE_EXACT = new Set([
+  "ACL",
+  "SHOULDER",
+  "MENISCUS",
+  "ACL/MENISCUS",
+  "MPFL",
+  "DIAGNOSTIC",
+  "TA",
+  "ACJ",
+  "ACL/PCL",
+  "ACL/MCL",
+  "REGENETEN",
+  "ANKLE",
+  "PCL",
+  "MCL",
+  "LCL",
+  "QUARD",
+  "BANKART",
+  "BICEPS",
+  "CUFF",
+  "ROTATOR",
+  "SLAP",
+  "PLICA",
+]);
+
+function hasSurgicalCaseKeyword(caseType: string): boolean {
+  const upper = caseType.trim().toUpperCase();
+  if (!upper) return false;
+  if (SURGICAL_CASE_EXACT.has(upper)) return true;
+  return /\b(ACL|MENISCUS|SHOULDER|REGENETEN|ANKLE|MPFL|ACJ|PCL|DIAGNOSTIC|BANKART|ROTATOR|SLAP)\b/.test(
+    upper
+  );
+}
+
+function invoiceSequenceNumber(invoiceNo: string): number {
+  const match = String(invoiceNo || "").match(/(\d+)/);
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+export async function cleanNonSurgicalDoctors(): Promise<{
+  scannedCount: number;
+  updatedCount: number;
+  byDivision: { Dialysis: number; MDL: number };
+  samples: {
+    invoice_no: string;
+    division: DivisionName;
+    cleared_doctor: string;
+    cleared_case_type: string;
+  }[];
+}> {
+  const invoices = await listInvoices();
+
+  // Sort strictly ascending in sheet/invoice chronological order so predecessor forward-fill detection is exact
+  const sorted = [...invoices].sort((a, b) => {
+    const seqDiff = invoiceSequenceNumber(a.invoice_no) - invoiceSequenceNumber(b.invoice_no);
+    if (seqDiff !== 0) return seqDiff;
+    const dateDiff = String(a.invoice_date).localeCompare(String(b.invoice_date));
+    if (dateDiff !== 0) return dateDiff;
+    return String(a.invoice_no).localeCompare(String(b.invoice_no));
+  });
+
+  const toClean: {
+    id: string;
+    invoice_no: string;
+    division: DivisionName;
+    cleared_doctor: string;
+    cleared_case_type: string;
+  }[] = [];
+
+  let prevOrigDoctor = "";
+  let prevOrigCase = "";
+  let prevWasSurgicalOrPolluted = false;
+
+  for (const inv of sorted) {
+    const curDoc = (inv.doctor_name || "").trim();
+    const curCase = (inv.case_type_name || "").trim();
+    const hasMeta = curDoc !== "" || curCase !== "";
+
+    let shouldClean = false;
+    if (hasMeta) {
+      if (inv.division === "Dialysis") {
+        shouldClean = true;
+      } else if (inv.division === "MDL") {
+        const matchesDefault = curDoc === "Dr S Pal" && curCase.toUpperCase() === "ACL";
+        const matchesPredecessor =
+          prevWasSurgicalOrPolluted &&
+          curDoc !== "" &&
+          curDoc.toLowerCase() === prevOrigDoctor.toLowerCase() &&
+          curCase.toUpperCase() === prevOrigCase.toUpperCase();
+        if (hasSurgicalCaseKeyword(curCase) || matchesDefault || matchesPredecessor) {
+          shouldClean = true;
+        }
+      }
+    }
+
+    if (shouldClean) {
+      toClean.push({
+        id: inv.id,
+        invoice_no: inv.invoice_no,
+        division: inv.division,
+        cleared_doctor: curDoc,
+        cleared_case_type: curCase,
+      });
+    }
+
+    prevOrigDoctor = curDoc;
+    prevOrigCase = curCase;
+    prevWasSurgicalOrPolluted =
+      inv.division === "Arthroscopy" ||
+      inv.division === "Bonesurg" ||
+      inv.division === "NPWT" ||
+      shouldClean;
+  }
+
+  const ids = toClean.map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 150) {
+    const slice = ids.slice(i, i + 150);
+    const { error } = await supabase
+      .from("invoices")
+      .update({ doctor_name: "", case_type: "" })
+      .in("id", slice);
+    if (error) {
+      throw new Error(`Failed clearing polluted doctors/cases: ${error.message}`);
+    }
+  }
+
+  return {
+    scannedCount: invoices.length,
+    updatedCount: toClean.length,
+    byDivision: {
+      Dialysis: toClean.filter((r) => r.division === "Dialysis").length,
+      MDL: toClean.filter((r) => r.division === "MDL").length,
+    },
+    samples: toClean.slice(0, 20).map(({ invoice_no, division, cleared_doctor, cleared_case_type }) => ({
+      invoice_no,
+      division,
+      cleared_doctor,
+      cleared_case_type,
+    })),
   };
 }
 

@@ -209,6 +209,7 @@ export function computeDoctorAnalytics(
   >();
 
   for (const inv of filtered) {
+    if (!inv.doctor_name || !inv.doctor_name.trim()) continue;
     const qty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
     const payout = Number(inv.doctor_payout || 0);
     if (!map.has(inv.doctor_id)) {
@@ -564,10 +565,12 @@ export function computeProductAnalytics(invoices: InvoiceRecord[]): ProductAnaly
 
   for (const inv of invoices) {
     const invQty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
-    if (!caseMap.has(inv.case_type_id)) {
-      caseMap.set(inv.case_type_id, {
-        caseTypeId: inv.case_type_id,
-        caseTypeName: inv.case_type_name,
+    const caseLabel = (inv.case_type_name || "").trim() || "Direct / Non-Surgical";
+    const caseKey = caseLabel.toLowerCase();
+    if (!caseMap.has(caseKey)) {
+      caseMap.set(caseKey, {
+        caseTypeId: caseLabel,
+        caseTypeName: caseLabel,
         casesCount: 0,
         unitsSold: 0,
         billed: 0,
@@ -575,7 +578,7 @@ export function computeProductAnalytics(invoices: InvoiceRecord[]): ProductAnaly
         due: 0,
       });
     }
-    const cRec = caseMap.get(inv.case_type_id)!;
+    const cRec = caseMap.get(caseKey)!;
     cRec.casesCount += 1;
     cRec.unitsSold += invQty;
     cRec.billed += inv.net_total;

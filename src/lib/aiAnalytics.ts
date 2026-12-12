@@ -1180,8 +1180,10 @@ export function executeAnalyticsIntent(
     >();
 
     for (const inv of filtered) {
+      if (!inv.doctor_name || !inv.doctor_name.trim()) continue;
       const qty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
       const payout = Number(inv.doctor_payout || 0);
+      const caseLabel = (inv.case_type_name || "").trim() || "Direct Sale";
       if (!docMap.has(inv.doctor_name)) {
         const match = docs.find((d) => d.doctorName === inv.doctor_name);
         docMap.set(inv.doctor_name, {
@@ -1194,7 +1196,7 @@ export function executeAnalyticsIntent(
           doctorPayout: 0,
           doctorPayoutPaid: 0,
           doctorPayoutPending: 0,
-          topCaseType: match?.topCaseType ?? inv.case_type_name,
+          topCaseType: match?.topCaseType ?? caseLabel,
           topInstitute: match?.topInstitute ?? inv.institute_name,
           byCaseQty: {},
         });
@@ -1210,7 +1212,7 @@ export function executeAnalyticsIntent(
         if (inv.doctor_payout_status === "paid") d.doctorPayoutPaid += payout;
         else d.doctorPayoutPending += payout;
       }
-      d.byCaseQty[inv.case_type_name] = (d.byCaseQty[inv.case_type_name] ?? 0) + qty;
+      d.byCaseQty[caseLabel] = (d.byCaseQty[caseLabel] ?? 0) + qty;
     }
 
     const sortedDocs = Array.from(docMap.values()).sort((a, b) => {
@@ -1230,7 +1232,7 @@ export function executeAnalyticsIntent(
       !isPayoutQuery && (intent.metric === "units" || intent.metric === "cases" || hasSpecificCases);
 
     const caseKeys = hasSpecificCases
-      ? Array.from(new Set(filtered.map((i) => i.case_type_name)))
+      ? Array.from(new Set(filtered.filter((i) => i.doctor_name?.trim()).map((i) => (i.case_type_name || "").trim() || "Direct Sale")))
       : [];
 
     return {

@@ -1,6 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { formatINR, formatPercent } from "@/lib/format";
 import { DivisionName, MonthlyMetric } from "@/lib/types";
 
@@ -9,113 +19,33 @@ interface MonthlyChartProps {
 }
 
 export function MonthlyRevenueCollectionChart({ monthly }: MonthlyChartProps) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
-  const maxVal = Math.max(
-    100000,
-    ...monthly.map((m) => Math.max(m.billed, m.collected))
-  );
-
-  // Round up nice axis top
-  const stepUnit = maxVal > 1000000 ? 200000 : 100000;
-  const axisMax = Math.ceil(maxVal / stepUnit) * stepUnit;
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(axisMax * r));
-
   return (
-    <div className="relative w-full">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-4 text-xs font-medium text-slate-600">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-teal-600 inline-block" />
-            Billed (Net ₹)
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-sky-500 inline-block" />
-            Collected (₹)
-          </span>
-        </div>
-        {hoveredIdx !== null && monthly[hoveredIdx] && (
-          <div className="text-xs bg-slate-900 text-white px-3 py-1.5 rounded-lg shadow-sm flex items-center gap-3 tabular-nums">
-            <span className="font-semibold text-teal-300">{monthly[hoveredIdx].financialMonth}</span>
-            <span>Billed: {formatINR(monthly[hoveredIdx].billed)}</span>
-            <span>Collected: {formatINR(monthly[hoveredIdx].collected)}</span>
-            <span className="text-amber-300">Due: {formatINR(monthly[hoveredIdx].due)}</span>
-          </div>
-        )}
-      </div>
-
-      <div className="w-full overflow-x-auto">
-        <svg viewBox="0 0 760 250" className="w-full min-w-[600px] h-60 select-none">
-          {/* Horizontal grid lines */}
-          {ticks.map((t, i) => {
-            const y = 210 - (t / axisMax) * 180;
-            return (
-              <g key={i}>
-                <line x1={62} y1={y} x2={745} y2={y} stroke="#e2e8f0" strokeDasharray={i === 0 ? undefined : "3 3"} />
-                <text x={54} y={y + 4} textAnchor="end" className="fill-slate-400 text-[10px] tabular-nums">
-                  {formatINR(t, true)}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* Bars */}
-          {monthly.map((m, idx) => {
-            const groupW = (745 - 70) / monthly.length;
-            const xBase = 70 + idx * groupW;
-            const barW = Math.min(18, groupW * 0.32);
-            const hBilled = (m.billed / axisMax) * 180;
-            const hCollected = (m.collected / axisMax) * 180;
-            const isHovered = hoveredIdx === idx;
-
-            return (
-              <g
-                key={m.monthKey}
-                onMouseEnter={() => setHoveredIdx(idx)}
-                onMouseLeave={() => setHoveredIdx(null)}
-                className="cursor-pointer"
-              >
-                {isHovered && (
-                  <rect
-                    x={xBase + 2}
-                    y={22}
-                    width={groupW - 4}
-                    height={190}
-                    rx={6}
-                    fill="#f1f5f9"
-                  />
-                )}
-                {/* Billed Bar */}
-                <rect
-                  x={xBase + groupW / 2 - barW - 2}
-                  y={210 - hBilled}
-                  width={barW}
-                  height={Math.max(0, hBilled)}
-                  rx={3}
-                  fill={isHovered ? "#0d9488" : "#0f766e"}
-                />
-                {/* Collected Bar */}
-                <rect
-                  x={xBase + groupW / 2 + 2}
-                  y={210 - hCollected}
-                  width={barW}
-                  height={Math.max(0, hCollected)}
-                  rx={3}
-                  fill={isHovered ? "#0284c7" : "#0ea5e9"}
-                />
-                <text
-                  x={xBase + groupW / 2}
-                  y={228}
-                  textAnchor="middle"
-                  className={`text-[10px] ${isHovered ? "fill-slate-900 font-semibold" : "fill-slate-500"}`}
-                >
-                  {m.shortLabel}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-      </div>
+    <div className="w-full h-64 sm:h-72">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={monthly} margin={{ top: 8, right: 8, left: 0, bottom: 20 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+          <XAxis
+            dataKey="shortLabel"
+            tick={{ fontSize: 10, fill: "#64748b" }}
+            angle={-28}
+            textAnchor="end"
+            interval={0}
+            height={46}
+          />
+          <YAxis
+            tickFormatter={(v) => formatINR(Number(v), true)}
+            tick={{ fontSize: 10, fill: "#64748b" }}
+            width={54}
+          />
+          <Tooltip
+            formatter={(val, name) => [formatINR(Number(val)), String(name)]}
+            contentStyle={{ borderRadius: "0.75rem", borderColor: "#e2e8f0", fontSize: "12px" }}
+          />
+          <Legend wrapperStyle={{ fontSize: "11px" }} />
+          <Bar dataKey="billed" name="Billed (Net ₹)" fill="#0f766e" radius={[4, 4, 0, 0]} />
+          <Bar dataKey="collected" name="Collected (₹)" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }
@@ -180,21 +110,21 @@ export function DivisionSplitChart({ divisions, onSelectDivision }: DivisionSpli
         </div>
       </div>
 
-      <div className="flex-1 w-full space-y-3">
+      <div className="flex-1 w-full min-w-0 space-y-2.5">
         {divisions.map((d) => (
           <button
             key={d.division}
             type="button"
             onClick={() => onSelectDivision?.(d.division)}
-            className="w-full text-left p-2.5 rounded-lg border border-slate-100 hover:border-slate-300 hover:bg-slate-50 transition-colors"
+            className="w-full min-h-[44px] text-left p-2.5 rounded-lg border border-slate-100 hover:border-slate-300 hover:bg-slate-50 transition-colors cursor-pointer"
           >
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-semibold text-slate-800 flex items-center gap-2">
-                <span className={`w-2.5 h-2.5 rounded-full ${DIV_COLORS[d.division].bg}`} />
-                {d.division}
-                <span className="text-slate-400 font-normal">({d.invoiceCount} cases)</span>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs mb-1">
+              <span className="font-semibold text-slate-800 flex items-center gap-2 min-w-0">
+                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${DIV_COLORS[d.division].bg}`} />
+                <span className="truncate">{d.division}</span>
+                <span className="text-slate-400 font-normal shrink-0">({d.invoiceCount})</span>
               </span>
-              <span className="font-bold text-slate-900 tabular-nums">
+              <span className="font-bold text-slate-900 tabular-nums whitespace-nowrap">
                 {formatINR(d.billed)} ({formatPercent(d.sharePercent)})
               </span>
             </div>

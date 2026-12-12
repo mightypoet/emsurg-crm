@@ -90,37 +90,39 @@ export function ExecutiveDashboardView({
             FY 2026–27 Surgical Billing, Collections & Division Performance • Emsurg Healthcare (India) Pvt. Ltd.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 no-print">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 no-print w-full sm:w-auto">
           {invoices.length === 0 && onSeedSampleData && (
             <button
               type="button"
               disabled={seeding}
               onClick={onSeedSampleData}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 cursor-pointer"
             >
               <Database className="w-4 h-4" />
               {seeding ? "Seeding Sample Data..." : "Seed Sample Data"}
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-slate-500" /> Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <Printer className="w-4 h-4 text-slate-500" /> Print Report
-          </button>
+          <div className="grid grid-cols-2 sm:flex gap-2">
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-slate-500" /> Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-slate-500" /> Print Report
+            </button>
+          </div>
           {onUploadRawSheet && (
             <button
               type="button"
               onClick={onUploadRawSheet}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-900 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-900 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-sm cursor-pointer"
             >
               <FileUp className="w-4 h-4" /> Upload Daily Raw Sheet
             </button>
@@ -128,7 +130,7 @@ export function ExecutiveDashboardView({
           <button
             type="button"
             onClick={onNewInvoice}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm cursor-pointer"
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" /> New Surgical Entry / Invoice
           </button>
@@ -136,70 +138,79 @@ export function ExecutiveDashboardView({
       </div>
 
       {/* Top 5 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 truncate">
               Total FY Business Billed
             </span>
-            <span className="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
-              <TrendingUp className="w-5 h-5" />
+            <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center">
+              <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
           </div>
-          <div className="mt-3 text-2xl font-bold text-slate-900 tabular-nums">
+          <div
+            title={formatINR(summary.billed)}
+            className="mt-2.5 text-lg sm:text-xl xl:text-[22px] font-bold text-slate-900 tabular-nums break-words truncate"
+          >
             {formatINR(summary.billed)}
           </div>
-          <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+          <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-500 tabular-nums truncate">
             <span>{summary.invoiceCount} surgical invoices</span>
             <span>•</span>
             <span>{summary.unitsSold} units</span>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 truncate">
               Total FY Collected
             </span>
-            <span className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <IndianRupee className="w-5 h-5" />
+            <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <IndianRupee className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
           </div>
-          <div className="mt-3 text-2xl font-bold text-emerald-700 tabular-nums">
+          <div
+            title={formatINR(summary.collected)}
+            className="mt-2.5 text-lg sm:text-xl xl:text-[22px] font-bold text-emerald-700 tabular-nums break-words truncate"
+          >
             {formatINR(summary.collected)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            Base {formatINR(summary.baseAmount)} − Cr Note {formatINR(summary.crNote)}
+          <div className="mt-1.5 text-xs text-slate-500 tabular-nums truncate">
+            Base {formatINR(summary.baseAmount, true)} − Cr {formatINR(summary.crNote, true)}
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 truncate">
               Total Pending Dues
             </span>
-            <span className="w-9 h-9 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center">
-              <AlertCircle className="w-5 h-5" />
+            <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center">
+              <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
           </div>
-          <div className="mt-3 text-2xl font-bold text-rose-700 tabular-nums">
+          <div
+            title={formatINR(summary.due)}
+            className="mt-2.5 text-lg sm:text-xl xl:text-[22px] font-bold text-rose-700 tabular-nums break-words truncate"
+          >
             {formatINR(summary.due)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500">
+          <div className="mt-1.5 text-xs text-slate-500 truncate">
             {invoices.filter((i) => i.pending_due > 0).length} invoices with open balance
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 truncate">
               Collection Efficiency
             </span>
-            <span className="w-9 h-9 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center">
-              <Percent className="w-5 h-5" />
+            <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center">
+              <Percent className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
           </div>
-          <div className="mt-3 text-2xl font-bold text-slate-900 tabular-nums">
+          <div className="mt-2.5 text-lg sm:text-xl xl:text-[22px] font-bold text-slate-900 tabular-nums">
             {formatPercent(summary.efficiency)}
           </div>
           <div className="mt-2 w-full h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -210,20 +221,23 @@ export function ExecutiveDashboardView({
           </div>
         </div>
 
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-2xs sm:col-span-2 lg:col-span-4 xl:col-span-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-slate-500 truncate">
               Total Doctor Payouts
             </span>
-            <span className="w-9 h-9 rounded-lg bg-violet-50 text-violet-700 flex items-center justify-center">
-              <Stethoscope className="w-5 h-5" />
+            <span className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-violet-50 text-violet-700 flex items-center justify-center">
+              <Stethoscope className="w-4 h-4 sm:w-5 sm:h-5" />
             </span>
           </div>
-          <div className="mt-3 text-2xl font-bold text-violet-700 tabular-nums">
+          <div
+            title={formatINR(summary.doctorPayout)}
+            className="mt-2.5 text-lg sm:text-xl xl:text-[22px] font-bold text-violet-700 tabular-nums break-words truncate"
+          >
             {formatINR(summary.doctorPayout)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            Paid {formatINR(summary.doctorPayoutPaid)} • Pending {formatINR(summary.doctorPayoutPending)}
+          <div className="mt-1.5 text-xs text-slate-500 tabular-nums truncate">
+            Paid {formatINR(summary.doctorPayoutPaid, true)} • Pending {formatINR(summary.doctorPayoutPending, true)}
           </div>
         </div>
       </div>
@@ -259,23 +273,23 @@ export function ExecutiveDashboardView({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-3 px-4">Financial Month</th>
-                <th className="py-3 px-4 text-right">Cases</th>
-                <th className="py-3 px-4 text-right">Units</th>
-                <th className="py-3 px-4 text-right">Base (₹)</th>
-                <th className="py-3 px-4 text-right">Cr Note (₹)</th>
-                <th className="py-3 px-4 text-right">Billed (₹)</th>
-                <th className="py-3 px-4 text-right">Collected (₹)</th>
-                <th className="py-3 px-4 text-right">Due (₹)</th>
-                <th className="py-3 px-4 text-right">Dr Payout (₹)</th>
-                <th className="py-3 px-4 text-right">Efficiency %</th>
+                <th className="py-3 px-4 sticky left-0 bg-slate-50 z-20 whitespace-nowrap">Financial Month</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Cases</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Units</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Base (₹)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Cr Note (₹)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Billed (₹)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Collected (₹)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Due (₹)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Dr Payout (₹)</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Efficiency %</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
               {summary.monthly.map((m) => {
                 const hasActivity = m.invoiceCount > 0;
                 return (
@@ -284,34 +298,36 @@ export function ExecutiveDashboardView({
                     onClick={() => hasActivity && onNavigateMonth(m.monthKey)}
                     className={`transition-colors ${
                       hasActivity
-                        ? "hover:bg-teal-50/40 cursor-pointer"
+                        ? "hover:bg-teal-50/40 cursor-pointer bg-white"
                         : "text-slate-400 bg-slate-50/30"
                     }`}
                   >
-                    <td className="py-2.5 px-4 font-semibold text-slate-800">{m.financialMonth}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums">{m.invoiceCount}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums">{m.unitsSold}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums">{formatINR(m.baseAmount)}</td>
-                    <td className="py-2.5 px-4 text-right tabular-nums text-amber-700">
+                    <td className="py-2.5 px-4 font-semibold text-slate-800 sticky left-0 bg-white z-10 whitespace-nowrap">
+                      {m.financialMonth}
+                    </td>
+                    <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{m.invoiceCount}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{m.unitsSold}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{formatINR(m.baseAmount)}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums text-amber-700 whitespace-nowrap">
                       {m.crNote > 0 ? formatINR(m.crNote) : "₹0"}
                     </td>
-                    <td className="py-2.5 px-4 text-right font-semibold text-slate-900 tabular-nums">
+                    <td className="py-2.5 px-4 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                       {formatINR(m.billed)}
                     </td>
-                    <td className="py-2.5 px-4 text-right font-semibold text-emerald-700 tabular-nums">
+                    <td className="py-2.5 px-4 text-right font-semibold text-emerald-700 tabular-nums whitespace-nowrap">
                       {formatINR(m.collected)}
                     </td>
                     <td
-                      className={`py-2.5 px-4 text-right font-semibold tabular-nums ${
+                      className={`py-2.5 px-4 text-right font-semibold tabular-nums whitespace-nowrap ${
                         m.due > 0 ? "text-rose-700" : "text-slate-500"
                       }`}
                     >
                       {formatINR(m.due)}
                     </td>
-                    <td className="py-2.5 px-4 text-right font-semibold text-violet-700 tabular-nums">
+                    <td className="py-2.5 px-4 text-right font-semibold text-violet-700 tabular-nums whitespace-nowrap">
                       {m.doctorPayout > 0 ? formatINR(m.doctorPayout) : "₹0"}
                     </td>
-                    <td className="py-2.5 px-4 text-right tabular-nums">
+                    <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
                           !hasActivity
@@ -331,17 +347,17 @@ export function ExecutiveDashboardView({
               })}
             </tbody>
             <tfoot>
-              <tr className="bg-slate-900 text-white text-sm font-bold">
-                <td className="py-3 px-4">FY 2026–27 TOTAL</td>
-                <td className="py-3 px-4 text-right tabular-nums">{summary.invoiceCount}</td>
-                <td className="py-3 px-4 text-right tabular-nums">{summary.unitsSold}</td>
-                <td className="py-3 px-4 text-right tabular-nums">{formatINR(summary.baseAmount)}</td>
-                <td className="py-3 px-4 text-right tabular-nums text-amber-300">{formatINR(summary.crNote)}</td>
-                <td className="py-3 px-4 text-right tabular-nums">{formatINR(summary.billed)}</td>
-                <td className="py-3 px-4 text-right tabular-nums text-emerald-300">{formatINR(summary.collected)}</td>
-                <td className="py-3 px-4 text-right tabular-nums text-rose-300">{formatINR(summary.due)}</td>
-                <td className="py-3 px-4 text-right tabular-nums text-violet-300">{formatINR(summary.doctorPayout)}</td>
-                <td className="py-3 px-4 text-right tabular-nums text-teal-300">{formatPercent(summary.efficiency)}</td>
+              <tr className="bg-slate-900 text-white text-xs sm:text-sm font-bold">
+                <td className="py-3 px-4 sticky left-0 bg-slate-900 z-10 whitespace-nowrap">FY 2026–27 TOTAL</td>
+                <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">{summary.invoiceCount}</td>
+                <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">{summary.unitsSold}</td>
+                <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">{formatINR(summary.baseAmount)}</td>
+                <td className="py-3 px-4 text-right tabular-nums text-amber-300 whitespace-nowrap">{formatINR(summary.crNote)}</td>
+                <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">{formatINR(summary.billed)}</td>
+                <td className="py-3 px-4 text-right tabular-nums text-emerald-300 whitespace-nowrap">{formatINR(summary.collected)}</td>
+                <td className="py-3 px-4 text-right tabular-nums text-rose-300 whitespace-nowrap">{formatINR(summary.due)}</td>
+                <td className="py-3 px-4 text-right tabular-nums text-violet-300 whitespace-nowrap">{formatINR(summary.doctorPayout)}</td>
+                <td className="py-3 px-4 text-right tabular-nums text-teal-300 whitespace-nowrap">{formatPercent(summary.efficiency)}</td>
               </tr>
             </tfoot>
           </table>

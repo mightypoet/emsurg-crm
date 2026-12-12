@@ -432,7 +432,7 @@ export function ConfigListsView({
           type="button"
           disabled={retagging}
           onClick={handleRetagDivisions}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-violet-300 bg-violet-50 hover:bg-violet-100 text-xs font-bold text-violet-900 cursor-pointer disabled:opacity-60 shadow-2xs"
+          className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-violet-300 bg-violet-50 hover:bg-violet-100 text-xs font-bold text-violet-900 cursor-pointer disabled:opacity-60 shadow-2xs w-full sm:w-auto"
         >
           <RefreshCw className={`w-4 h-4 ${retagging ? "animate-spin" : ""}`} />
           {retagging ? "Re-Tagging Divisions..." : "Re-Tag Divisions on Existing Invoices"}
@@ -440,14 +440,14 @@ export function ConfigListsView({
       </div>
 
       {/* Top Section Switcher */}
-      <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs gap-1">
+      <div className="flex flex-col sm:inline-flex sm:flex-row bg-white border border-slate-200 rounded-xl p-1 shadow-2xs gap-1 w-full sm:w-auto">
         <button
           type="button"
           onClick={() => {
             setSection("config");
             setMessage(null);
           }}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+          className={`min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
             section === "config"
               ? "bg-slate-900 text-white shadow-2xs"
               : "text-slate-600 hover:bg-slate-100"
@@ -462,7 +462,7 @@ export function ConfigListsView({
             setSection("directory");
             setMessage(null);
           }}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+          className={`min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
             section === "directory"
               ? "bg-teal-600 text-white shadow-2xs"
               : "text-slate-600 hover:bg-slate-100"
@@ -524,12 +524,12 @@ export function ConfigListsView({
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder={`Add new ${CATEGORIES.find((c) => c.key === activeCategory)?.label.slice(0, -1)} (case-insensitive duplicate check)...`}
                 required
-                className="flex-1 h-10 px-3 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-teal-600"
+                className="flex-1 min-h-[44px] sm:min-h-0 h-10 px-3 rounded-lg border border-slate-300 text-base sm:text-sm focus:outline-none focus:border-teal-600"
               />
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Add Standardized Entry
               </button>
@@ -542,103 +542,105 @@ export function ConfigListsView({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter current list..."
-                className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-teal-600"
+                className="w-full min-h-[44px] sm:min-h-0 h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50 text-sm sm:text-xs focus:outline-none focus:border-teal-600"
               />
             </div>
           </div>
 
           {/* Items Table */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                  <th className="py-3 px-4">Standardized Name</th>
-                  <th className="py-3 px-4">Details / Metadata</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtered.map((item) => {
-                  let metaText = "—";
-                  if (item.meta) {
-                    try {
-                      const obj = JSON.parse(item.meta);
-                      metaText = Object.values(obj).filter(Boolean).join(" • ") || "—";
-                    } catch {
-                      metaText = item.meta;
+            <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                    <th className="py-3 px-4 sticky left-0 bg-slate-50 z-20 whitespace-nowrap">Standardized Name</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Details / Metadata</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.map((item) => {
+                    let metaText = "—";
+                    if (item.meta) {
+                      try {
+                        const obj = JSON.parse(item.meta);
+                        metaText = Object.values(obj).filter(Boolean).join(" • ") || "—";
+                      } catch {
+                        metaText = item.meta;
+                      }
                     }
-                  }
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-4 font-semibold text-slate-900">
-                        {editingId === item.id ? (
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              value={editName}
-                              onChange={(e) => setEditName(e.target.value)}
-                              className="h-8 px-2.5 rounded border border-teal-600 text-xs font-semibold"
-                            />
+                    return (
+                      <tr key={item.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-semibold text-slate-900 sticky left-0 bg-white z-10 whitespace-nowrap">
+                          {editingId === item.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                className="h-8 px-2.5 rounded border border-teal-600 text-xs font-semibold"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveEdit(item.id)}
+                                className="p-1.5 rounded bg-teal-600 text-white cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingId(null)}
+                                className="p-1.5 rounded bg-slate-200 text-slate-700 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            item.name
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap">{metaText}</td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(item)}
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                              item.is_active === 1
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-slate-100 text-slate-500"
+                            }`}
+                          >
+                            {item.is_active === 1 ? "Active" : "Archived"}
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => handleSaveEdit(item.id)}
-                              className="p-1.5 rounded bg-teal-600 text-white cursor-pointer"
+                              onClick={() => {
+                                setEditingId(item.id);
+                                setEditName(item.name);
+                              }}
+                              className="p-1.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
                             >
-                              <Check className="w-3.5 h-3.5" />
+                              <Edit3 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
-                              onClick={() => setEditingId(null)}
-                              className="p-1.5 rounded bg-slate-200 text-slate-700 cursor-pointer"
+                              onClick={() => handleDelete(item)}
+                              className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                        ) : (
-                          item.name
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 text-slate-500">{metaText}</td>
-                      <td className="py-2.5 px-4">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleActive(item)}
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer ${
-                            item.is_active === 1
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {item.is_active === 1 ? "Active" : "Archived"}
-                        </button>
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingId(item.id);
-                              setEditName(item.name);
-                            }}
-                            className="p-1.5 rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(item)}
-                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       ) : (
@@ -666,7 +668,7 @@ export function ConfigListsView({
                   type="button"
                   disabled={dirImporting}
                   onClick={() => dirFileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-900 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-900 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60 w-full sm:w-auto"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                   {dirImporting ? "Importing Sheet..." : "Import Directory Excel / CSV"}
@@ -685,7 +687,7 @@ export function ConfigListsView({
                   value={dirForm.party_name}
                   onChange={(e) => setDirForm((p) => ({ ...p, party_name: e.target.value }))}
                   placeholder="e.g. Helios Medical Systems"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 />
               </div>
 
@@ -694,7 +696,7 @@ export function ConfigListsView({
                 <select
                   value={dirForm.party_type}
                   onChange={(e) => setDirForm((p) => ({ ...p, party_type: e.target.value }))}
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 >
                   <option value="Distributor">Distributor</option>
                   <option value="Institute">Institute / Hospital</option>
@@ -707,7 +709,7 @@ export function ConfigListsView({
                 <select
                   value={dirForm.division}
                   onChange={(e) => setDirForm((p) => ({ ...p, division: e.target.value }))}
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 >
                   <option value="">— Multi / General —</option>
                   {DIVISIONS.map((d) => (
@@ -725,7 +727,7 @@ export function ConfigListsView({
                   value={dirForm.zone}
                   onChange={(e) => setDirForm((p) => ({ ...p, zone: e.target.value }))}
                   placeholder="e.g. East Zone"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 />
               </div>
 
@@ -736,7 +738,7 @@ export function ConfigListsView({
                   value={dirForm.region}
                   onChange={(e) => setDirForm((p) => ({ ...p, region: e.target.value }))}
                   placeholder="e.g. Kolkata / West Bengal"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 />
               </div>
 
@@ -747,7 +749,7 @@ export function ConfigListsView({
                   value={dirForm.poc_name}
                   onChange={(e) => setDirForm((p) => ({ ...p, poc_name: e.target.value }))}
                   placeholder="Contact person"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 />
               </div>
 
@@ -758,7 +760,7 @@ export function ConfigListsView({
                   value={dirForm.poc_phone}
                   onChange={(e) => setDirForm((p) => ({ ...p, poc_phone: e.target.value }))}
                   placeholder="Mobile / Landline"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 />
               </div>
 
@@ -769,7 +771,7 @@ export function ConfigListsView({
                   min="0"
                   value={dirForm.credit_days}
                   onChange={(e) => setDirForm((p) => ({ ...p, credit_days: e.target.value }))}
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs"
                 />
               </div>
 
@@ -784,16 +786,16 @@ export function ConfigListsView({
                   onChange={(e) =>
                     setDirForm((p) => ({ ...p, opening_balance_apr26: e.target.value }))
                   }
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold"
+                  className="w-full min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-base sm:text-xs"
                 />
               </div>
 
-              <div className="sm:col-span-3 lg:col-span-5 flex items-center justify-end gap-2 pt-1">
+              <div className="sm:col-span-3 lg:col-span-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-1">
                 {dirForm.id && (
                   <button
                     type="button"
                     onClick={() => setDirForm(EMPTY_DIR_FORM)}
-                    className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer"
+                    className="min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold cursor-pointer"
                   >
                     Cancel Edit
                   </button>
@@ -801,7 +803,7 @@ export function ConfigListsView({
                 <button
                   type="submit"
                   disabled={dirSaving}
-                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold cursor-pointer disabled:opacity-60"
+                  className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold cursor-pointer disabled:opacity-60"
                 >
                   <Plus className="w-4 h-4" />
                   {dirSaving ? "Saving..." : dirForm.id ? "Update Directory Party" : "Save Directory Party"}
@@ -819,24 +821,24 @@ export function ConfigListsView({
                 value={dirSearch}
                 onChange={(e) => setDirSearch(e.target.value)}
                 placeholder="Search Distributor Directory by name, division, zone, region or POC..."
-                className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:border-teal-600"
+                className="w-full min-h-[44px] sm:min-h-0 h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-slate-50 text-sm sm:text-xs focus:outline-none focus:border-teal-600"
               />
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                    <th className="py-3 px-4">Party Name</th>
-                    <th className="py-3 px-4">Type</th>
-                    <th className="py-3 px-4">Division</th>
-                    <th className="py-3 px-4">Zone / Region</th>
-                    <th className="py-3 px-4">POC</th>
-                    <th className="py-3 px-4 text-right">Credit Days</th>
-                    <th className="py-3 px-4 text-right">Opening Bal (₹)</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
+                    <th className="py-3 px-4 sticky left-0 bg-slate-50 z-20 whitespace-nowrap">Party Name</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Type</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Division</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Zone / Region</th>
+                    <th className="py-3 px-4 whitespace-nowrap">POC</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Credit Days</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Opening Bal (₹)</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -849,27 +851,27 @@ export function ConfigListsView({
                   ) : (
                     filteredDirectory.map((entry) => (
                       <tr key={entry.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-4 font-bold text-slate-900">{entry.party_name}</td>
-                        <td className="py-2.5 px-4">
+                        <td className="py-2.5 px-4 font-bold text-slate-900 sticky left-0 bg-white z-10 whitespace-nowrap">{entry.party_name}</td>
+                        <td className="py-2.5 px-4 whitespace-nowrap">
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold text-[11px]">
                             {entry.party_type}
                           </span>
                         </td>
-                        <td className="py-2.5 px-4 font-semibold text-slate-700">
+                        <td className="py-2.5 px-4 font-semibold text-slate-700 whitespace-nowrap">
                           {entry.division || "—"}
                         </td>
-                        <td className="py-2.5 px-4 text-slate-600">
+                        <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                           {entry.zone || "—"}
                           {entry.region ? ` • ${entry.region}` : ""}
                         </td>
-                        <td className="py-2.5 px-4 text-slate-600">
+                        <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
                           <div>{entry.poc_name || "—"}</div>
                           {entry.poc_phone && (
                             <div className="text-[11px] text-slate-400">{entry.poc_phone}</div>
                           )}
                         </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums">{entry.credit_days}d</td>
-                        <td className="py-2.5 px-4 text-right font-bold text-indigo-700 tabular-nums">
+                        <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{entry.credit_days}d</td>
+                        <td className="py-2.5 px-4 text-right font-bold text-indigo-700 tabular-nums whitespace-nowrap">
                           {formatINR(entry.opening_balance_apr26)}
                         </td>
                         <td className="py-2.5 px-4 text-right whitespace-nowrap">

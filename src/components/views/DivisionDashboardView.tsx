@@ -100,13 +100,13 @@ export function DivisionDashboardView({
         </div>
 
         {/* Division Switcher */}
-        <div className="flex flex-wrap bg-white border border-slate-200 rounded-xl p-1 shadow-2xs gap-1">
+        <div className="flex flex-wrap bg-white border border-slate-200 rounded-xl p-1 shadow-2xs gap-1 w-full sm:w-auto">
           {DIVISIONS.map((div) => (
             <button
               key={div}
               type="button"
               onClick={() => onChangeDivision(div)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              className={`min-h-[44px] sm:min-h-0 flex-1 sm:flex-initial px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                 activeDivision === div
                   ? `${DIVISION_META[div].badge} text-white shadow-2xs`
                   : "text-slate-600 hover:bg-slate-100"
@@ -119,32 +119,40 @@ export function DivisionDashboardView({
       </div>
 
       {/* Division KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Division Billed</div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">{formatINR(stats.billed)}</div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Division Billed</div>
+          <div title={formatINR(stats.billed)} className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums break-words truncate mt-1">
+            {formatINR(stats.billed)}
+          </div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Collected</div>
-          <div className="text-xl font-bold text-emerald-700 tabular-nums mt-1">{formatINR(stats.collected)}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">{formatPercent(stats.efficiency)} efficiency</div>
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Collected</div>
+          <div title={formatINR(stats.collected)} className="text-lg sm:text-xl font-bold text-emerald-700 tabular-nums break-words truncate mt-1">
+            {formatINR(stats.collected)}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5 truncate">{formatPercent(stats.efficiency)} efficiency</div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Pending Due</div>
-          <div className="text-xl font-bold text-rose-700 tabular-nums mt-1">{formatINR(stats.due)}</div>
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Pending Due</div>
+          <div title={formatINR(stats.due)} className="text-lg sm:text-xl font-bold text-rose-700 tabular-nums break-words truncate mt-1">
+            {formatINR(stats.due)}
+          </div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Doctor Payouts</div>
-          <div className="text-xl font-bold text-violet-700 tabular-nums mt-1">{formatINR(stats.doctorPayout)}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Pending {formatINR(stats.doctorPayoutPending)}</div>
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Doctor Payouts</div>
+          <div title={formatINR(stats.doctorPayout)} className="text-lg sm:text-xl font-bold text-violet-700 tabular-nums break-words truncate mt-1">
+            {formatINR(stats.doctorPayout)}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5 truncate">Pending {formatINR(stats.doctorPayoutPending, true)}</div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Units Sold</div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">{stats.units}</div>
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Units Sold</div>
+          <div className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums mt-1">{stats.units.toLocaleString("en-IN")}</div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Surgical Cases</div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">{stats.cases}</div>
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Surgical Cases</div>
+          <div className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums mt-1">{stats.cases.toLocaleString("en-IN")}</div>
         </div>
       </div>
 
@@ -187,23 +195,23 @@ export function DivisionDashboardView({
             <Activity className="w-4 h-4 text-sky-600" />
             Case Type Mix ({activeDivision})
           </h2>
-          <div className="overflow-x-auto">
+          <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500 text-[11px] uppercase">
-                  <th className="py-2 text-left">Case Type</th>
-                  <th className="py-2 text-right">Cases</th>
-                  <th className="py-2 text-right">Units</th>
-                  <th className="py-2 text-right">Billed (₹)</th>
+                  <th className="py-2 px-2 text-left sticky left-0 bg-white z-10 whitespace-nowrap">Case Type</th>
+                  <th className="py-2 px-2 text-right whitespace-nowrap">Cases</th>
+                  <th className="py-2 px-2 text-right whitespace-nowrap">Units</th>
+                  <th className="py-2 px-2 text-right whitespace-nowrap">Billed (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {productStats.byCaseType.map((c) => (
                   <tr key={c.caseTypeId}>
-                    <td className="py-2 font-semibold text-slate-800">{c.caseTypeName}</td>
-                    <td className="py-2 text-right tabular-nums">{c.casesCount}</td>
-                    <td className="py-2 text-right tabular-nums">{c.unitsSold}</td>
-                    <td className="py-2 text-right font-bold tabular-nums">{formatINR(c.billed)}</td>
+                    <td className="py-2 px-2 font-semibold text-slate-800 sticky left-0 bg-white z-10 whitespace-nowrap">{c.caseTypeName}</td>
+                    <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">{c.casesCount}</td>
+                    <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">{c.unitsSold}</td>
+                    <td className="py-2 px-2 text-right font-bold tabular-nums whitespace-nowrap">{formatINR(c.billed)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -219,33 +227,35 @@ export function DivisionDashboardView({
             <Stethoscope className="w-4 h-4 text-teal-600" />
             <h2 className="text-sm font-bold text-slate-900">Top Doctors — {activeDivision}</h2>
           </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase">
-                <th className="py-2.5 px-4 text-left">#</th>
-                <th className="py-2.5 px-4 text-left">Doctor</th>
-                <th className="py-2.5 px-4 text-right">Cases</th>
-                <th className="py-2.5 px-4 text-right">Units</th>
-                <th className="py-2.5 px-4 text-right">Billed (₹)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {topDoctors.map((d, idx) => (
-                <tr key={d.doctorId} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-4 font-bold text-slate-400">{idx + 1}</td>
-                  <td className="py-2.5 px-4">
-                    <div className="font-semibold text-slate-900">{d.doctorName}</div>
-                    <div className="text-[11px] text-slate-400">{d.topCaseType} • {d.topInstitute}</div>
-                  </td>
-                  <td className="py-2.5 px-4 text-right tabular-nums">{d.casesCount}</td>
-                  <td className="py-2.5 px-4 text-right tabular-nums">{d.unitsSold}</td>
-                  <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums">
-                    {formatINR(d.billed)}
-                  </td>
+          <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase bg-white">
+                  <th className="py-2.5 px-4 text-left whitespace-nowrap">#</th>
+                  <th className="py-2.5 px-4 text-left sticky left-0 bg-white z-10 whitespace-nowrap">Doctor</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Cases</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Units</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Billed (₹)</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {topDoctors.map((d, idx) => (
+                  <tr key={d.doctorId} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-4 font-bold text-slate-400 whitespace-nowrap">{idx + 1}</td>
+                    <td className="py-2.5 px-4 sticky left-0 bg-white z-10">
+                      <div className="font-semibold text-slate-900 whitespace-nowrap">{d.doctorName}</div>
+                      <div className="text-[11px] text-slate-400 whitespace-nowrap">{d.topCaseType} • {d.topInstitute}</div>
+                    </td>
+                    <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{d.casesCount}</td>
+                    <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{d.unitsSold}</td>
+                    <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                      {formatINR(d.billed)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -253,38 +263,40 @@ export function DivisionDashboardView({
             <Building2 className="w-4 h-4 text-sky-600" />
             <h2 className="text-sm font-bold text-slate-900">Top Institutes — {activeDivision}</h2>
           </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase">
-                <th className="py-2.5 px-4 text-left">#</th>
-                <th className="py-2.5 px-4 text-left">Institute / Hospital</th>
-                <th className="py-2.5 px-4 text-right">Units</th>
-                <th className="py-2.5 px-4 text-right">Billed (₹)</th>
-                <th className="py-2.5 px-4 text-right">Due (₹)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {topInstitutes.map((inst, idx) => (
-                <tr
-                  key={inst.instituteId}
-                  onClick={() => onOpenInstituteLedger(inst.instituteId)}
-                  className="hover:bg-teal-50/40 cursor-pointer"
-                >
-                  <td className="py-2.5 px-4 font-bold text-slate-400">{idx + 1}</td>
-                  <td className="py-2.5 px-4 font-semibold text-teal-800 hover:underline">
-                    {inst.instituteName}
-                  </td>
-                  <td className="py-2.5 px-4 text-right tabular-nums">{inst.unitsSold}</td>
-                  <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums">
-                    {formatINR(inst.billed)}
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-semibold text-rose-700 tabular-nums">
-                    {formatINR(inst.due)}
-                  </td>
+          <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase bg-white">
+                  <th className="py-2.5 px-4 text-left whitespace-nowrap">#</th>
+                  <th className="py-2.5 px-4 text-left sticky left-0 bg-white z-10 whitespace-nowrap">Institute / Hospital</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Units</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Billed (₹)</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Due (₹)</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {topInstitutes.map((inst, idx) => (
+                  <tr
+                    key={inst.instituteId}
+                    onClick={() => onOpenInstituteLedger(inst.instituteId)}
+                    className="hover:bg-teal-50/40 cursor-pointer"
+                  >
+                    <td className="py-2.5 px-4 font-bold text-slate-400 whitespace-nowrap">{idx + 1}</td>
+                    <td className="py-2.5 px-4 font-semibold text-teal-800 hover:underline sticky left-0 bg-white z-10 whitespace-nowrap">
+                      {inst.instituteName}
+                    </td>
+                    <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">{inst.unitsSold}</td>
+                    <td className="py-2.5 px-4 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                      {formatINR(inst.billed)}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-semibold text-rose-700 tabular-nums whitespace-nowrap">
+                      {formatINR(inst.due)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>

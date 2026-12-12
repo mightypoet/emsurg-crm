@@ -493,11 +493,11 @@ export function ImportExportView({
       </div>
 
       {/* 2-Lane Uploader Switcher */}
-      <div className="inline-flex bg-white border border-slate-200 rounded-xl p-1 shadow-2xs">
+      <div className="flex flex-col sm:inline-flex sm:flex-row bg-white border border-slate-200 rounded-xl p-1 shadow-2xs gap-1 w-full sm:w-auto">
         <button
           type="button"
           onClick={() => setLane("sales")}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+          className={`min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
             lane === "sales" ? "bg-teal-600 text-white shadow-2xs" : "text-slate-600 hover:bg-slate-100"
           }`}
         >
@@ -506,7 +506,7 @@ export function ImportExportView({
         <button
           type="button"
           onClick={() => setLane("tally")}
-          className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+          className={`min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
             lane === "tally" ? "bg-sky-600 text-white shadow-2xs" : "text-slate-600 hover:bg-slate-100"
           }`}
         >
@@ -757,38 +757,38 @@ export function ImportExportView({
         {extractedInvoices.length > 0 && (
           <div className="space-y-4">
             {/* Summary Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-slate-900 text-white p-3.5 rounded-xl">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Invoices Detected</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 bg-slate-900 text-white p-3.5 rounded-xl">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Invoices Detected</div>
                 <div className="text-base font-bold tabular-nums">{previewStats.invoicesCount}</div>
               </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Line Items</div>
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Line Items</div>
                 <div className="text-base font-bold tabular-nums">{previewStats.totalItems}</div>
               </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Total Billed</div>
-                <div className="text-base font-bold text-teal-300 tabular-nums">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Total Billed</div>
+                <div title={formatINR(previewStats.totalBilled)} className="text-base font-bold text-teal-300 tabular-nums truncate">
                   {formatINR(previewStats.totalBilled)}
                 </div>
               </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Total Paid</div>
-                <div className="text-base font-bold text-emerald-300 tabular-nums">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Total Paid</div>
+                <div title={formatINR(previewStats.totalPaid)} className="text-base font-bold text-emerald-300 tabular-nums truncate">
                   {formatINR(previewStats.totalPaid)}
                 </div>
               </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Total Due</div>
-                <div className="text-base font-bold text-rose-300 tabular-nums">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Total Due</div>
+                <div title={formatINR(previewStats.totalDue)} className="text-base font-bold text-rose-300 tabular-nums truncate">
                   {formatINR(previewStats.totalDue)}
                 </div>
               </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">
                   {duplicateMode === "skip" ? "Duplicates to Skip" : "Existing to Update"}
                 </div>
-                <div className="text-base font-bold text-amber-300 tabular-nums">
+                <div className="text-base font-bold text-amber-300 tabular-nums truncate">
                   {previewStats.duplicateCount}{" "}
                   <span className="text-[11px] font-normal text-slate-300">
                     ({previewStats.newCount} new)
@@ -797,7 +797,7 @@ export function ImportExportView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="text-xs text-slate-600">
                 Verify or edit any extracted invoice cell below, expand rows to inspect line items, then commit to Supabase.
               </div>
@@ -805,7 +805,7 @@ export function ImportExportView({
                 type="button"
                 disabled={importing}
                 onClick={handleCommitImport}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm cursor-pointer"
+                className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm cursor-pointer w-full sm:w-auto shrink-0"
               >
                 {importing ? (
                   <>
@@ -842,14 +842,14 @@ export function ImportExportView({
             )}
 
             {/* Editable Grouped Invoices Table */}
-            <div className="max-h-[460px] overflow-auto rounded-xl border border-slate-200">
+            <div className="max-h-[460px] w-full overflow-auto -mx-3 px-3 sm:mx-0 sm:px-0 rounded-xl border border-slate-200">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
                   <tr>
                     <th className="py-2.5 px-2 w-7" />
-                    <th className="py-2.5 px-2">Status</th>
-                    <th className="py-2.5 px-2">Date / Tab</th>
-                    <th className="py-2.5 px-2">Invoice No</th>
+                    <th className="py-2.5 px-2 whitespace-nowrap">Status</th>
+                    <th className="py-2.5 px-2 whitespace-nowrap">Date / Tab</th>
+                    <th className="py-2.5 px-2 sticky left-0 bg-slate-50 z-20 whitespace-nowrap">Invoice No</th>
                     <th className="py-2.5 px-2">Division</th>
                     <th className="py-2.5 px-2">Institute</th>
                     <th className="py-2.5 px-2">Dr Name</th>
@@ -909,7 +909,7 @@ export function ImportExportView({
                               {inv.financial_month} • <span className="text-teal-700 font-medium">{inv.source_tab}</span>
                             </div>
                           </td>
-                          <td className="py-2 px-2">
+                          <td className="py-2 px-2 sticky left-0 bg-white z-10 whitespace-nowrap">
                             <input
                               type="text"
                               value={inv.invoice_no}

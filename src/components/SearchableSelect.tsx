@@ -102,7 +102,7 @@ export function SearchableSelect({
     }
   };
 
-  const heightCls = size === "sm" ? "h-9 text-xs px-2.5" : "h-10 text-sm px-3";
+  const heightCls = size === "sm" ? "min-h-[44px] sm:min-h-0 h-10 sm:h-9 text-base sm:text-xs px-2.5" : "min-h-[44px] sm:min-h-0 h-11 sm:h-10 text-base sm:text-sm px-3";
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
@@ -142,7 +142,7 @@ export function SearchableSelect({
               }}
               onKeyDown={handleKeyDown}
               placeholder="Type to search master list..."
-              className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              className="w-full bg-transparent text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none py-1 sm:py-0"
             />
             {query && (
               <button

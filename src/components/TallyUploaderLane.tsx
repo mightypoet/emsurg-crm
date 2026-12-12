@@ -269,33 +269,33 @@ export function TallyUploaderLane({
       {rows.length > 0 && (
         <div className="space-y-4">
           {/* Preview Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-slate-900 text-white p-3.5 rounded-xl">
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Total Zones</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 bg-slate-900 text-white p-3.5 rounded-xl">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Total Zones</div>
               <div className="text-base font-bold tabular-nums">{stats.totalZones}</div>
             </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Total Parties</div>
-              <div className="text-base font-bold tabular-nums">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Total Parties</div>
+              <div className="text-base font-bold tabular-nums truncate">
                 {stats.totalParties}{" "}
                 <span className="text-[11px] font-normal text-teal-300">({stats.mappedCount} matched)</span>
               </div>
             </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Opening Balance</div>
-              <div className="text-base font-bold tabular-nums">{formatINR(stats.opening)}</div>
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Opening Balance</div>
+              <div title={formatINR(stats.opening)} className="text-base font-bold tabular-nums truncate">{formatINR(stats.opening)}</div>
             </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Tally Billed (Debit)</div>
-              <div className="text-base font-bold text-teal-300 tabular-nums">{formatINR(stats.debit)}</div>
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Tally Billed (Debit)</div>
+              <div title={formatINR(stats.debit)} className="text-base font-bold text-teal-300 tabular-nums truncate">{formatINR(stats.debit)}</div>
             </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Tally Collected (Credit)</div>
-              <div className="text-base font-bold text-emerald-300 tabular-nums">{formatINR(stats.credit)}</div>
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Tally Collected (Credit)</div>
+              <div title={formatINR(stats.credit)} className="text-base font-bold text-emerald-300 tabular-nums truncate">{formatINR(stats.credit)}</div>
             </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Official Closing Due</div>
-              <div className="text-base font-bold text-rose-300 tabular-nums">{formatINR(stats.closing)}</div>
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 truncate">Official Closing Due</div>
+              <div title={formatINR(stats.closing)} className="text-base font-bold text-rose-300 tabular-nums truncate">{formatINR(stats.closing)}</div>
             </div>
           </div>
 
@@ -313,7 +313,7 @@ export function TallyUploaderLane({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-xs text-slate-600">
               Review auto-matched CRM institutes or link unmapped parties below before committing.
             </div>
@@ -321,7 +321,7 @@ export function TallyUploaderLane({
               type="button"
               disabled={committing}
               onClick={handleCommit}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm cursor-pointer"
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm cursor-pointer w-full sm:w-auto shrink-0"
             >
               {committing ? (
                 <>
@@ -335,24 +335,24 @@ export function TallyUploaderLane({
             </button>
           </div>
 
-          <div className="max-h-[420px] overflow-auto rounded-xl border border-slate-200">
+          <div className="max-h-[420px] w-full overflow-auto -mx-3 px-3 sm:mx-0 sm:px-0 rounded-xl border border-slate-200">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
-                  <th className="py-2.5 px-3">Zone / Group</th>
-                  <th className="py-2.5 px-3">Tally Party Name</th>
-                  <th className="py-2.5 px-3">CRM Institute Mapping</th>
-                  <th className="py-2.5 px-3 text-right">Opening (₹)</th>
-                  <th className="py-2.5 px-3 text-right">Debit / Billed (₹)</th>
-                  <th className="py-2.5 px-3 text-right">Credit / Coll (₹)</th>
-                  <th className="py-2.5 px-3 text-right">Closing Due (₹)</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">Zone / Group</th>
+                  <th className="py-2.5 px-3 sticky left-0 bg-slate-50 z-20 whitespace-nowrap">Tally Party Name</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">CRM Institute Mapping</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Opening (₹)</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Debit / Billed (₹)</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Credit / Coll (₹)</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Closing Due (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleRows.map((r) => (
                   <tr key={r.id} className="hover:bg-slate-50">
                     <td className="py-2 px-3 text-slate-600 whitespace-nowrap">{r.zone_group}</td>
-                    <td className="py-2 px-3 font-semibold text-slate-900">{r.tally_party_name}</td>
+                    <td className="py-2 px-3 font-semibold text-slate-900 sticky left-0 bg-white z-10 whitespace-nowrap">{r.tally_party_name}</td>
                     <td className="py-2 px-3">
                       <div className="flex items-center gap-1.5">
                         <select
@@ -385,17 +385,17 @@ export function TallyUploaderLane({
                         </span>
                       </div>
                     </td>
-                    <td className="py-2 px-3 text-right tabular-nums text-slate-600">
+                    <td className="py-2 px-3 text-right tabular-nums text-slate-600 whitespace-nowrap">
                       {formatINR(r.opening_balance)}
                     </td>
-                    <td className="py-2 px-3 text-right tabular-nums font-semibold text-slate-900">
+                    <td className="py-2 px-3 text-right tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                       {formatINR(r.debit_billed)}
                     </td>
-                    <td className="py-2 px-3 text-right tabular-nums font-semibold text-emerald-700">
+                    <td className="py-2 px-3 text-right tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
                       {formatINR(r.credit_collected)}
                     </td>
                     <td
-                      className={`py-2 px-3 text-right tabular-nums font-bold ${
+                      className={`py-2 px-3 text-right tabular-nums font-bold whitespace-nowrap ${
                         r.closing_balance > 0 ? "text-rose-700" : "text-slate-500"
                       }`}
                     >

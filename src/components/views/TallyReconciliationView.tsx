@@ -282,12 +282,12 @@ export function TallyReconciliationView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 no-print">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 no-print w-full sm:w-auto">
           {periods.length > 1 && (
             <select
               value={activePeriod}
               onChange={(e) => setSelectedPeriod(e.target.value)}
-              className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+              className="min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs font-semibold text-slate-800"
             >
               <option value="ALL">All Periods</option>
               {periods.map((p) => (
@@ -297,24 +297,26 @@ export function TallyReconciliationView({
               ))}
             </select>
           )}
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-slate-500" /> Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <Printer className="w-4 h-4 text-slate-500" /> Print
-          </button>
+          <div className="grid grid-cols-2 sm:flex gap-2">
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-slate-500" /> Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-slate-500" /> Print
+            </button>
+          </div>
           <button
             type="button"
             onClick={onUploadTally}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm cursor-pointer"
           >
             <FileUp className="w-4 h-4" /> Upload Tally Excel
           </button>
@@ -322,43 +324,43 @@ export function TallyReconciliationView({
       </div>
 
       {/* Top KPI Strip (Official Tally Numbers) */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Opening Receivables</div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Opening Receivables</div>
+          <div title={formatINR(kpis.opening)} className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums break-words truncate mt-1">
             {formatINR(kpis.opening)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">{periodLedgers.length} Tally ledgers</div>
+          <div className="text-[11px] text-slate-500 mt-0.5 truncate">{periodLedgers.length} Tally ledgers</div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Period Billed (Debit)</div>
-          <div className="text-xl font-bold text-teal-800 tabular-nums mt-1">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Period Billed (Debit)</div>
+          <div title={formatINR(kpis.debit)} className="text-lg sm:text-xl font-bold text-teal-800 tabular-nums break-words truncate mt-1">
             {formatINR(kpis.debit)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Official Tally sales</div>
+          <div className="text-[11px] text-slate-500 mt-0.5 truncate">Official Tally sales</div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Period Collected (Credit)</div>
-          <div className="text-xl font-bold text-emerald-700 tabular-nums mt-1">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Period Collected (Credit)</div>
+          <div title={formatINR(kpis.credit)} className="text-lg sm:text-xl font-bold text-emerald-700 tabular-nums break-words truncate mt-1">
             {formatINR(kpis.credit)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Receipts & Cr notes</div>
+          <div className="text-[11px] text-slate-500 mt-0.5 truncate">Receipts & Cr notes</div>
         </div>
-        <div className="bg-rose-50/60 rounded-xl border border-rose-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-rose-700">Official Closing Due</div>
-          <div className="text-xl font-bold text-rose-800 tabular-nums mt-1">
+        <div className="min-w-0 bg-rose-50/60 rounded-xl border border-rose-200 p-4">
+          <div className="text-[11px] font-bold uppercase text-rose-700 truncate">Official Closing Due</div>
+          <div title={formatINR(kpis.closing)} className="text-lg sm:text-xl font-bold text-rose-800 tabular-nums break-words truncate mt-1">
             {formatINR(kpis.closing)}
           </div>
-          <div className="text-[11px] text-rose-600 mt-0.5">
+          <div className="text-[11px] text-rose-600 mt-0.5 truncate">
             {kpis.unmapped > 0 ? `${kpis.unmapped} unmapped parties` : "All parties mapped"}
           </div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-4">
-          <div className="text-[11px] font-bold uppercase text-slate-400">Collection Ratio</div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">
+        <div className="min-w-0 bg-white rounded-xl border border-slate-200 p-4 sm:col-span-2 lg:col-span-4 xl:col-span-1">
+          <div className="text-[11px] font-bold uppercase text-slate-400 truncate">Collection Ratio</div>
+          <div className="text-lg sm:text-xl font-bold text-slate-900 tabular-nums mt-1">
             {formatPercent(kpis.collectionRatio)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
+          <div className="text-[11px] text-slate-500 mt-0.5 truncate">
             {formatPercent(kpis.totalPoolRatio)} of Opening+Debit
           </div>
         </div>
@@ -366,20 +368,27 @@ export function TallyReconciliationView({
 
       {/* Zone / Group Breakdown Chart & Table */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 print-break-inside-avoid">
-        <div className="xl:col-span-6 bg-white rounded-xl border border-slate-200 p-5">
+        <div className="min-w-0 xl:col-span-6 bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
           <div className="mb-3">
             <h2 className="text-base font-bold text-slate-900">Zone / Group Performance (Tally)</h2>
             <p className="text-xs text-slate-500">Billed (Debit), Collected (Credit) & Closing Due by Tally Zone</p>
           </div>
-          <div className="w-full h-72">
+          <div className="w-full h-72 sm:h-80">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={zoneBreakdown} margin={{ top: 8, right: 12, left: 4, bottom: 8 }}>
+              <BarChart data={zoneBreakdown} margin={{ top: 8, right: 8, left: 0, bottom: 24 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="shortZone" tick={{ fontSize: 11, fill: "#64748b" }} />
+                <XAxis
+                  dataKey="shortZone"
+                  tick={{ fontSize: 10, fill: "#64748b" }}
+                  angle={-25}
+                  textAnchor="end"
+                  interval={0}
+                  height={48}
+                />
                 <YAxis
                   tickFormatter={(v) => formatINR(Number(v), true)}
-                  tick={{ fontSize: 11, fill: "#64748b" }}
-                  width={68}
+                  tick={{ fontSize: 10, fill: "#64748b" }}
+                  width={56}
                 />
                 <Tooltip
                   formatter={(v, name) => [formatINR(Number(v)), String(name)]}
@@ -394,20 +403,20 @@ export function TallyReconciliationView({
           </div>
         </div>
 
-        <div className="xl:col-span-6 bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="min-w-0 xl:col-span-6 bg-white rounded-xl border border-slate-200 overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50">
             <h2 className="text-sm font-bold text-slate-900">Zone-Wise Tally Receivables Summary</h2>
           </div>
-          <div className="overflow-x-auto">
+          <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500 bg-slate-50/50">
-                  <th className="py-2.5 px-3">Zone / Group</th>
-                  <th className="py-2.5 px-3 text-right">Parties</th>
-                  <th className="py-2.5 px-3 text-right">Opening</th>
-                  <th className="py-2.5 px-3 text-right">Debit</th>
-                  <th className="py-2.5 px-3 text-right">Credit</th>
-                  <th className="py-2.5 px-3 text-right">Closing Due</th>
+                  <th className="py-2.5 px-3 sticky left-0 bg-slate-50 z-20 whitespace-nowrap">Zone / Group</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Parties</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Opening</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Debit</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Credit</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Closing Due</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -419,18 +428,18 @@ export function TallyReconciliationView({
                       zoneFilter === z.zone_group ? "bg-sky-50" : "hover:bg-slate-50"
                     }`}
                   >
-                    <td className="py-2.5 px-3 font-bold text-slate-900">{z.shortZone}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">{z.parties}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-600">
+                    <td className="py-2.5 px-3 font-bold text-slate-900 sticky left-0 bg-white z-10 whitespace-nowrap">{z.shortZone}</td>
+                    <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{z.parties}</td>
+                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-600 whitespace-nowrap">
                       {formatINR(z.opening)}
                     </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-teal-800">
+                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-teal-800 whitespace-nowrap">
                       {formatINR(z.debit)}
                     </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-700">
+                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
                       {formatINR(z.credit)}
                     </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums font-bold text-rose-700">
+                    <td className="py-2.5 px-3 text-right tabular-nums font-bold text-rose-700 whitespace-nowrap">
                       {formatINR(z.closing)}
                     </td>
                   </tr>
@@ -438,14 +447,14 @@ export function TallyReconciliationView({
               </tbody>
               <tfoot>
                 <tr className="bg-slate-900 text-white font-bold">
-                  <td className="py-2.5 px-3">TOTAL</td>
-                  <td className="py-2.5 px-3 text-right tabular-nums">{periodLedgers.length}</td>
-                  <td className="py-2.5 px-3 text-right tabular-nums">{formatINR(kpis.opening)}</td>
-                  <td className="py-2.5 px-3 text-right tabular-nums text-teal-300">{formatINR(kpis.debit)}</td>
-                  <td className="py-2.5 px-3 text-right tabular-nums text-emerald-300">
+                  <td className="py-2.5 px-3 sticky left-0 bg-slate-900 z-10 whitespace-nowrap">TOTAL</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{periodLedgers.length}</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">{formatINR(kpis.opening)}</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-teal-300 whitespace-nowrap">{formatINR(kpis.debit)}</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-emerald-300 whitespace-nowrap">
                     {formatINR(kpis.credit)}
                   </td>
-                  <td className="py-2.5 px-3 text-right tabular-nums text-rose-300">{formatINR(kpis.closing)}</td>
+                  <td className="py-2.5 px-3 text-right tabular-nums text-rose-300 whitespace-nowrap">{formatINR(kpis.closing)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -455,10 +464,10 @@ export function TallyReconciliationView({
 
       {/* Party-Wise Reconciliation Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-sky-600" />
+              <Building2 className="w-4 h-4 text-sky-600 shrink-0" />
               Party-Wise Reconciliation (Tally Official vs. Daily Sales CRM)
             </h2>
             <p className="text-xs text-slate-500">
@@ -466,56 +475,58 @@ export function TallyReconciliationView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 no-print">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 no-print w-full lg:w-auto">
+            <div className="relative w-full sm:w-52">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search party or institute..."
-                className="h-9 pl-8 pr-3 rounded-lg border border-slate-300 text-xs w-52 focus:outline-none focus:border-sky-600"
+                className="w-full min-h-[44px] sm:min-h-0 h-9 pl-8 pr-3 rounded-lg border border-slate-300 text-sm sm:text-xs focus:outline-none focus:border-sky-600"
               />
             </div>
 
-            <select
-              value={zoneFilter}
-              onChange={(e) => setZoneFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
-            >
-              <option value="ALL">All Zones</option>
-              {zoneBreakdown.map((z) => (
-                <option key={z.zone_group} value={z.zone_group}>
-                  {z.shortZone}
-                </option>
-              ))}
-            </select>
+            <div className="grid grid-cols-2 sm:flex gap-2">
+              <select
+                value={zoneFilter}
+                onChange={(e) => setZoneFilter(e.target.value)}
+                className="min-h-[44px] sm:min-h-0 h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs font-semibold"
+              >
+                <option value="ALL">All Zones</option>
+                {zoneBreakdown.map((z) => (
+                  <option key={z.zone_group} value={z.zone_group}>
+                    {z.shortZone}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as "ALL" | "UNMAPPED" | "VARIANCE")}
-              className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
-            >
-              <option value="ALL">All Parties ({periodLedgers.length})</option>
-              <option value="UNMAPPED">Unmapped Only ({kpis.unmapped})</option>
-              <option value="VARIANCE">With Variance Only</option>
-            </select>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as "ALL" | "UNMAPPED" | "VARIANCE")}
+                className="min-h-[44px] sm:min-h-0 h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs font-semibold"
+              >
+                <option value="ALL">All Parties ({periodLedgers.length})</option>
+                <option value="UNMAPPED">Unmapped Only ({kpis.unmapped})</option>
+                <option value="VARIANCE">With Variance Only</option>
+              </select>
+            </div>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-3 px-3">Zone</th>
-                <th className="py-3 px-3">Tally Party Name</th>
-                <th className="py-3 px-3">Map to CRM Institute</th>
-                <th className="py-3 px-3 text-right">Opening (₹)</th>
-                <th className="py-3 px-3 text-right">Tally Debit (₹)</th>
-                <th className="py-3 px-3 text-right">CRM Billed (₹)</th>
-                <th className="py-3 px-3 text-right">Variance (₹)</th>
-                <th className="py-3 px-3 text-right">Tally Credit (₹)</th>
-                <th className="py-3 px-3 text-right">Closing Due (₹)</th>
+                <th className="py-3 px-3 whitespace-nowrap">Zone</th>
+                <th className="py-3 px-3 sticky left-0 bg-slate-50 z-20 whitespace-nowrap">Tally Party Name</th>
+                <th className="py-3 px-3 whitespace-nowrap">Map to CRM Institute</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Opening (₹)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Tally Debit (₹)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">CRM Billed (₹)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Variance (₹)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Tally Credit (₹)</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Closing Due (₹)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -531,8 +542,8 @@ export function TallyReconciliationView({
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/80">
                       <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{r.shortZone}</td>
-                      <td className="py-2.5 px-3 font-bold text-slate-900">{r.tally_party_name}</td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 font-bold text-slate-900 sticky left-0 bg-white z-10 whitespace-nowrap">{r.tally_party_name}</td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <select
                             disabled={savingParty === r.tally_party_name}
@@ -566,16 +577,16 @@ export function TallyReconciliationView({
                           )}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-600">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-600 whitespace-nowrap">
                         {formatINR(r.opening_balance)}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-bold text-slate-900">
+                      <td className="py-2.5 px-3 text-right tabular-nums font-bold text-slate-900 whitespace-nowrap">
                         {formatINR(r.debit_billed)}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-teal-800">
+                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-teal-800 whitespace-nowrap">
                         {r.crm_institute_name ? formatINR(r.crmBilled) : "—"}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
+                      <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
                         {!r.crm_institute_name ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-semibold text-[11px]">
                             <AlertTriangle className="w-3 h-3" /> Unmapped
@@ -597,11 +608,11 @@ export function TallyReconciliationView({
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
                         {formatINR(r.credit_collected)}
                       </td>
                       <td
-                        className={`py-2.5 px-3 text-right tabular-nums font-bold ${
+                        className={`py-2.5 px-3 text-right tabular-nums font-bold whitespace-nowrap ${
                           r.closing_balance > 0 ? "text-rose-700" : "text-slate-500"
                         }`}
                       >

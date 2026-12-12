@@ -166,7 +166,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
             {response.engine === "gemini" ? "Gemini AI • Grounded in Supabase" : "EMSURG AI • Live Supabase Data"}
           </span>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
             {/* Chart Type Switcher */}
             {(chart || response.table) && (
               <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5 mr-1">
@@ -176,7 +176,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
                       type="button"
                       onClick={() => setViewMode("bar")}
                       title="Bar Chart"
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                      className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 sm:px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
                         viewMode === "bar" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
                       }`}
                     >
@@ -186,7 +186,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
                       type="button"
                       onClick={() => setViewMode("pie")}
                       title="Pie Chart"
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                      className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 sm:px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
                         viewMode === "pie" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
                       }`}
                     >
@@ -196,7 +196,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
                       type="button"
                       onClick={() => setViewMode("line")}
                       title="Line Graph"
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                      className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 sm:px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
                         viewMode === "line" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
                       }`}
                     >
@@ -209,7 +209,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
                     type="button"
                     onClick={() => setViewMode("table")}
                     title="Data Table"
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                    className={`min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 sm:px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
                       viewMode === "table" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
                     }`}
                   >
@@ -222,7 +222,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
             <button
               type="button"
               onClick={handleCopySummary}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
+              className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
             >
               {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
               {copied ? "Copied" : "Copy Summary"}
@@ -232,7 +232,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
               <button
                 type="button"
                 onClick={handleDownloadCsv}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
               >
                 <Download className="w-3 h-3" /> Download CSV
               </button>
@@ -245,7 +245,7 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
 
       {/* KPI Strip */}
       {response.kpis && response.kpis.length > 0 && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 p-4 border-b border-slate-100">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-3.5 sm:p-4 border-b border-slate-100">
           {response.kpis.map((kpi, idx) => {
             const valCls =
               kpi.tone === "emerald"
@@ -258,11 +258,11 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
                 ? "text-teal-800"
                 : "text-slate-900";
             return (
-              <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <div key={idx} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
                   {kpi.label}
                 </div>
-                <div className={`text-base font-bold tabular-nums mt-0.5 truncate ${valCls}`}>
+                <div title={kpi.value} className={`text-base font-bold tabular-nums mt-0.5 truncate ${valCls}`}>
                   {kpi.value}
                 </div>
                 {kpi.subtext && <div className="text-[11px] text-slate-500 mt-0.5 truncate">{kpi.subtext}</div>}
@@ -274,9 +274,9 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
 
       {/* Visualization Area */}
       {chart && viewMode !== "table" && chart.data.length > 0 && (
-        <div className="p-4 border-b border-slate-100">
+        <div className="p-3.5 sm:p-4 border-b border-slate-100">
           <div className="text-xs font-bold text-slate-700 mb-3">{chart.title}</div>
-          <div className="w-full h-72">
+          <div className="w-full h-64 sm:h-72">
             <ResponsiveContainer width="100%" height="100%">
               {viewMode === "pie" && primarySeries ? (
                 <PieChart>
@@ -285,31 +285,48 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
                     dataKey={primarySeries.key}
                     nameKey={chart.xKey}
                     cx="50%"
-                    cy="50%"
-                    innerRadius={chart.type === "donut" ? 55 : 0}
-                    outerRadius={95}
+                    cy="46%"
+                    innerRadius={chart.type === "donut" ? 42 : 0}
+                    outerRadius={76}
                     paddingAngle={2}
-                    label={({ name, value }) => {
-                      const pct = pieTotal > 0 ? ((Number(value || 0) / pieTotal) * 100).toFixed(1) : "0";
-                      return `${name} (${pct}%)`;
-                    }}
-                    labelLine={{ stroke: "#94a3b8" }}
                   >
                     {chart.data.map((_, idx) => (
                       <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
                     ))}
                   </Pie>
                   <Tooltip
-                    formatter={(val) => [valueFormatter(val), primarySeries.label]}
+                    formatter={(val) => {
+                      const pct = pieTotal > 0 ? ((Number(val || 0) / pieTotal) * 100).toFixed(1) : "0";
+                      return [`${valueFormatter(val)} (${pct}%)`, primarySeries.label];
+                    }}
                     contentStyle={{ borderRadius: "0.75rem", borderColor: "#e2e8f0", fontSize: "12px" }}
                   />
-                  <Legend wrapperStyle={{ fontSize: "11px" }} />
+                  <Legend
+                    wrapperStyle={{ fontSize: "11px" }}
+                    formatter={(value) => {
+                      const row = chart.data.find((d) => String(d[chart.xKey]) === String(value));
+                      const val = row ? Number(row[primarySeries.key] || 0) : 0;
+                      const pct = pieTotal > 0 ? ((val / pieTotal) * 100).toFixed(1) : "0";
+                      return `${value} (${pct}%)`;
+                    }}
+                  />
                 </PieChart>
               ) : viewMode === "line" ? (
-                <LineChart data={chart.data} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+                <LineChart data={chart.data} margin={{ top: 8, right: 8, left: 0, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey={chart.xKey} tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <YAxis tickFormatter={axisTickFormatter} tick={{ fontSize: 11, fill: "#64748b" }} width={68} />
+                  <XAxis
+                    dataKey={chart.xKey}
+                    tick={{ fontSize: 10, fill: "#64748b" }}
+                    angle={-25}
+                    textAnchor="end"
+                    interval={0}
+                    height={48}
+                    tickFormatter={(v) => {
+                      const s = String(v ?? "");
+                      return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+                    }}
+                  />
+                  <YAxis tickFormatter={axisTickFormatter} tick={{ fontSize: 10, fill: "#64748b" }} width={54} />
                   <Tooltip
                     formatter={(val, name) => [valueFormatter(val), String(name)]}
                     contentStyle={{ borderRadius: "0.75rem", borderColor: "#e2e8f0", fontSize: "12px" }}
@@ -323,16 +340,27 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
                       name={s.label}
                       stroke={s.color || PIE_COLORS[idx % PIE_COLORS.length]}
                       strokeWidth={2.5}
-                      dot={{ r: 4 }}
-                      activeDot={{ r: 6 }}
+                      dot={{ r: 3 }}
+                      activeDot={{ r: 5 }}
                     />
                   ))}
                 </LineChart>
               ) : (
-                <BarChart data={chart.data} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+                <BarChart data={chart.data} margin={{ top: 8, right: 8, left: 0, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey={chart.xKey} tick={{ fontSize: 11, fill: "#64748b" }} />
-                  <YAxis tickFormatter={axisTickFormatter} tick={{ fontSize: 11, fill: "#64748b" }} width={68} />
+                  <XAxis
+                    dataKey={chart.xKey}
+                    tick={{ fontSize: 10, fill: "#64748b" }}
+                    angle={-25}
+                    textAnchor="end"
+                    interval={0}
+                    height={48}
+                    tickFormatter={(v) => {
+                      const s = String(v ?? "");
+                      return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+                    }}
+                  />
+                  <YAxis tickFormatter={axisTickFormatter} tick={{ fontSize: 10, fill: "#64748b" }} width={54} />
                   <Tooltip
                     formatter={(val, name) => [valueFormatter(val), String(name)]}
                     contentStyle={{ borderRadius: "0.75rem", borderColor: "#e2e8f0", fontSize: "12px" }}
@@ -357,17 +385,17 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
 
       {/* Sortable Drill-Down Table (Always shown when in table mode OR below chart for full drill-down) */}
       {response.table && response.table.rows.length > 0 && (
-        <div className="overflow-x-auto max-h-72">
+        <div className="w-full overflow-x-auto max-h-72">
           <table className="w-full text-left border-collapse text-xs">
-            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
+            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-20">
               <tr className="text-[11px] font-bold uppercase text-slate-500">
-                {response.table.columns.map((col) => (
+                {response.table.columns.map((col, cIdx) => (
                   <th
                     key={col.key}
                     onClick={() => handleToggleSort(col.key)}
                     className={`py-2.5 px-3 cursor-pointer select-none hover:text-slate-900 whitespace-nowrap ${
-                      col.align === "right" ? "text-right" : "text-left"
-                    }`}
+                      cIdx === 0 ? "sticky left-0 bg-slate-50 z-30" : ""
+                    } ${col.align === "right" ? "text-right" : "text-left"}`}
                   >
                     <span className="inline-flex items-center gap-1">
                       {col.label}
@@ -380,10 +408,12 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
             <tbody className="divide-y divide-slate-100">
               {sortedRows.map((row, rIdx) => (
                 <tr key={rIdx} className="hover:bg-teal-50/30">
-                  {response.table!.columns.map((col) => (
+                  {response.table!.columns.map((col, cIdx) => (
                     <td
                       key={col.key}
-                      className={`py-2 px-3 tabular-nums ${
+                      className={`py-2 px-3 tabular-nums whitespace-nowrap ${
+                        cIdx === 0 ? "sticky left-0 bg-white z-10" : ""
+                      } ${
                         col.align === "right" ? "text-right font-medium" : "text-left font-semibold text-slate-800"
                       }`}
                     >
@@ -396,10 +426,12 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
             {response.table.totalsRow && (
               <tfoot>
                 <tr className="bg-slate-900 text-white font-bold">
-                  {response.table.columns.map((col) => (
+                  {response.table.columns.map((col, cIdx) => (
                     <td
                       key={col.key}
-                      className={`py-2 px-3 tabular-nums ${col.align === "right" ? "text-right" : "text-left"}`}
+                      className={`py-2 px-3 tabular-nums whitespace-nowrap ${
+                        cIdx === 0 ? "sticky left-0 bg-slate-900 z-10" : ""
+                      } ${col.align === "right" ? "text-right" : "text-left"}`}
                     >
                       {formatCellValue(response.table!.totalsRow![col.key], col.format)}
                     </td>

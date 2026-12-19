@@ -19,12 +19,12 @@ import {
 import {
   ArrowUpDown,
   BarChart3,
+  Bot,
   Check,
   Copy,
   Download,
   LineChart as LineChartIcon,
   PieChart as PieChartIcon,
-  Sparkles,
   Table2,
 } from "lucide-react";
 import { AiAnalyticsResponse, AiChartType } from "@/lib/aiAnalytics";
@@ -162,8 +162,8 @@ export function AiChatVisualCard({ response, onFollowUp }: AiChatVisualCardProps
       <div className="p-4 border-b border-slate-100 bg-slate-50/70 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-700">
-            <Sparkles className="w-3.5 h-3.5" />
-            {response.engine === "gemini" ? "Gemini AI • Grounded in Supabase" : "EMSURG AI • Live Supabase Data"}
+            <Bot className="w-3.5 h-3.5" />
+            {response.engine === "gemini" ? "Gemini AI • Grounded in CRM Data" : "EMSURG AI • Live CRM Data"}
           </span>
 
           <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">

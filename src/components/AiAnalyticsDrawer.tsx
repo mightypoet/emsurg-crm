@@ -2,11 +2,12 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  BarChart3,
+  Bot,
   Maximize2,
   Minimize2,
   RotateCcw,
   Send,
-  Sparkles,
   X,
 } from "lucide-react";
 import { AiAnalyticsResponse } from "@/lib/aiAnalytics";
@@ -133,13 +134,13 @@ export function AiAnalyticsDrawer({ open, onClose }: AiAnalyticsDrawerProps) {
         <div className="px-4 sm:px-5 py-3.5 sm:py-4 bg-slate-900 text-white flex items-center justify-between gap-2 sm:gap-3 shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5 text-white" />
+              <Bot className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold tracking-tight truncate">Ask EMSURG AI</h2>
                 <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/30 text-[10px] font-semibold text-teal-200 whitespace-nowrap">
-                  Live Supabase Analytics
+                  Live CRM Analytics
                 </span>
               </div>
               <p className="text-xs text-slate-300 truncate">
@@ -185,13 +186,13 @@ export function AiAnalyticsDrawer({ open, onClose }: AiAnalyticsDrawerProps) {
             <div className="max-w-2xl mx-auto py-8 space-y-6">
               <div className="text-center space-y-2">
                 <div className="w-12 h-12 rounded-2xl bg-teal-600/10 text-teal-700 flex items-center justify-center mx-auto">
-                  <Sparkles className="w-6 h-6" />
+                  <BarChart3 className="w-6 h-6" />
                 </div>
                 <h3 className="text-lg font-bold text-slate-900">
                   Instant Charts, KPIs & Tables from Live CRM Data
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Every number, ranking, and ₹ total is computed directly from Supabase records—never estimated.
+                  Every number, ranking, and ₹ total is computed directly from live CRM records—never estimated.
                 </p>
               </div>
 
@@ -242,7 +243,7 @@ export function AiAnalyticsDrawer({ open, onClose }: AiAnalyticsDrawerProps) {
           {loading && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3 text-xs font-semibold text-slate-600">
               <div className="w-4 h-4 border-2 border-teal-600 border-t-transparent rounded-full animate-spin" />
-              Querying Supabase & generating interactive visualization...
+              Querying CRM data & generating interactive visualization...
             </div>
           )}
         </div>

@@ -245,7 +245,7 @@ export function TallyUploaderLane({
           <div className="space-y-0.5">
             <div className="font-bold flex items-center gap-1.5 text-sm">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              Tally Debtors Upserted to Supabase!
+              Tally Debtors Saved to CRM!
             </div>
             <div>
               Saved <strong>{commitResult.upsertedCount}</strong> party ledger records into{" "}
@@ -325,11 +325,11 @@ export function TallyUploaderLane({
             >
               {committing ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" /> Syncing to Supabase...
+                  <RefreshCw className="w-4 h-4 animate-spin" /> Saving to CRM...
                 </>
               ) : (
                 <>
-                  <Upload className="w-4 h-4" /> Commit Tally Ledgers to Supabase
+                  <Upload className="w-4 h-4" /> Commit Tally Ledgers to CRM
                 </>
               )}
             </button>

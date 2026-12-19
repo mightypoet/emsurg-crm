@@ -355,7 +355,7 @@ function executeTallyAnalyticsIntent(
   if (tallyLedgers.length === 0) {
     return {
       answer:
-        "No Tally debtor ledger data is currently loaded in Supabase (`tally_debtor_ledgers` is empty). Upload your Tally Group Summary workbook via Upload Raw Sheet & Tally → Lane B first.",
+        "No Tally debtor ledger data is currently loaded in the CRM (`tally_debtor_ledgers` is empty). Upload your Tally Group Summary workbook via Upload Raw Sheet & Tally → Lane B first.",
       kpis: [{ label: "Tally Records", value: "0", tone: "amber" }],
       followUps: [
         "Show division-wise revenue split as a pie chart",
@@ -824,7 +824,7 @@ export function executeAnalyticsIntent(
 
   if (filtered.length === 0) {
     return {
-      answer: `No surgical invoices matched your criteria${scope} in Supabase.`,
+      answer: `No surgical invoices matched your criteria${scope} in the CRM.`,
       kpis: [
         { label: "Matching Invoices", value: "0", tone: "default" },
         { label: "Net Billed", value: "₹0", tone: "teal" },

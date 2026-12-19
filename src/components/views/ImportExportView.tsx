@@ -15,7 +15,6 @@ import {
   Printer,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -708,7 +707,7 @@ export function ImportExportView({
             Upload Daily Raw Sheet & Export Center
           </h1>
           <p className="text-sm text-slate-500">
-            Smart extractor for daily sales sheets (<code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">NEW DAILY SALE - EMSURG.xlsx</code>) with multi-tab detection, continuation grouping & idempotent Supabase sync
+            Smart extractor for daily sales sheets (<code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">NEW DAILY SALE - EMSURG.xlsx</code>) with multi-tab detection, continuation grouping & idempotent CRM sync
           </p>
         </div>
 
@@ -720,7 +719,7 @@ export function ImportExportView({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shrink-0 cursor-pointer"
           >
             <Database className="w-4 h-4 text-teal-600" />
-            {seeding ? "Seeding Supabase..." : "Seed Sample Data"}
+            {seeding ? "Seeding Sample Data..." : "Seed Sample Data"}
           </button>
         )}
       </div>
@@ -846,7 +845,7 @@ export function ImportExportView({
 
           <div className="md:col-span-3 space-y-2">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              If Invoice No Already Exists in Supabase
+              If Invoice No Already Exists in CRM
             </label>
             <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-lg">
               <button
@@ -963,7 +962,7 @@ export function ImportExportView({
           <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
             <div className="font-bold flex items-center gap-1.5 text-sm">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              Committed to Supabase CRM!
+              Committed to EMSURG CRM!
             </div>
             <div>
               Created <strong>{importResult.importedInvoices}</strong> new invoices
@@ -1032,7 +1031,7 @@ export function ImportExportView({
 
             {autoNormalizedCount > 0 && (
               <div className="px-3.5 py-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-teal-600 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
                 <span>
                   Smart Spelling Resolver auto-matched <strong>{autoNormalizedCount}</strong> case/spacing/dot &amp; saved alias variations against Master Config Lists.
                 </span>
@@ -1163,7 +1162,7 @@ export function ImportExportView({
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="text-xs text-slate-600">
-                Verify or edit any extracted invoice cell below, expand rows to inspect line items, then commit to Supabase.
+                Verify or edit any extracted invoice cell below, expand rows to inspect line items, then commit to CRM.
               </div>
               <button
                 type="button"
@@ -1176,11 +1175,11 @@ export function ImportExportView({
                     <RefreshCw className="w-4 h-4 animate-spin" />
                     {batchProgress
                       ? `Saving batch ${batchProgress.current} of ${batchProgress.total}...`
-                      : "Committing to Supabase..."}
+                      : "Committing to CRM..."}
                   </>
                 ) : (
                   <>
-                    <Upload className="w-4 h-4" /> Commit to CRM (Supabase)
+                    <Upload className="w-4 h-4" /> Commit to CRM
                   </>
                 )}
               </button>

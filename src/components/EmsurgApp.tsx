@@ -14,7 +14,7 @@ import {
   Menu,
   X,
   Activity,
-  Sparkles,
+  Bot,
   Landmark,
 } from "lucide-react";
 import { formatINR } from "@/lib/format";
@@ -368,7 +368,7 @@ export function EmsurgApp({
               onClick={() => setAiDrawerOpen(true)}
               className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold cursor-pointer"
             >
-              <Sparkles className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-teal-600 shrink-0" />
+              <Bot className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-teal-600 shrink-0" />
               <span className="hidden sm:inline">Ask EMSURG AI</span>
               <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-500">
                 Ctrl K
@@ -530,7 +530,7 @@ export function EmsurgApp({
           className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 inline-flex items-center justify-center gap-2 w-12 h-12 sm:w-auto sm:h-auto sm:px-4 sm:py-3 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xl border border-slate-700 transition-transform hover:scale-[1.02] cursor-pointer no-print"
         >
           <span className="w-7 h-7 sm:w-6 sm:h-6 rounded-full bg-teal-600 flex items-center justify-center shrink-0">
-            <Sparkles className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-white" />
+            <Bot className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-white" />
           </span>
           <span className="hidden sm:inline">Ask EMSURG AI</span>
           <kbd className="hidden md:inline-flex px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300 border border-slate-700">

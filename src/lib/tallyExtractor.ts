@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { PartyNameMapping } from "./types";
+import { TallyDebtorLedger, PartyNameMapping } from "./types";
 
 export interface ExtractedTallyRow {
   id: string;
@@ -185,32 +185,123 @@ export function matchTallyPartyToCrmInstitute(
   return { crm_institute_name: null, match_source: "unmapped" };
 }
 
-function parseTallyBalanceCell(val: unknown, adjacentDrCr?: unknown): number {
+function hasCrTokenInFormat(formatStr?: string, numVal = 0): boolean {
+  if (!formatStr) return false;
+  const sections = formatStr.split(";");
+  const activeSection =
+    sections.length > 1 && numVal < 0
+      ? sections[1]
+      : sections.length > 2 && numVal === 0
+      ? sections[2]
+      : sections[0];
+  return /"[^"]*\bcr\b[^"]*"|\bcr\b/i.test(activeSection);
+}
+
+function getSheetCellObj(
+  sheet: XLSX.WorkSheet,
+  absRow: number,
+  absCol: number
+): XLSX.CellObject | undefined {
+  const addr = XLSX.utils.encode_cell({ r: absRow, c: absCol });
+  return sheet[addr] as XLSX.CellObject | undefined;
+}
+
+function parseTallyBalanceCell(
+  val: unknown,
+  cellObj?: XLSX.CellObject,
+  adjacentDrCr?: unknown,
+  adjacentCellObj?: XLSX.CellObject
+): number {
+  const fmtStr = typeof cellObj?.z === "string" ? cellObj.z : undefined;
+  const formattedText = typeof cellObj?.w === "string" ? cellObj.w.trim() : "";
+  const adjTag = String(adjacentCellObj?.w ?? adjacentDrCr ?? "").trim().toLowerCase();
+
   if (val === null || val === undefined || val === "") return 0;
   if (typeof val === "number") {
     if (!Number.isFinite(val)) return 0;
-    const tag = String(adjacentDrCr ?? "").trim().toLowerCase();
-    if (tag === "cr") return -Math.abs(val);
+    const isCr =
+      /\bcr\b/i.test(formattedText) ||
+      hasCrTokenInFormat(fmtStr, val) ||
+      adjTag === "cr";
+    const isDr =
+      !isCr &&
+      (/\bdr\b/i.test(formattedText) || adjTag === "dr");
+    if (isCr) return val === 0 ? 0 : -Math.abs(val);
+    if (isDr) return Math.abs(val);
     return val;
   }
 
   const raw = String(val).trim();
   if (!raw || raw === "-" || raw === "—") return 0;
 
-  const isCr = /\bcr\b/i.test(raw) || String(adjacentDrCr ?? "").trim().toLowerCase() === "cr";
+  const isCr =
+    /\bcr\b/i.test(raw) ||
+    /\bcr\b/i.test(formattedText) ||
+    hasCrTokenInFormat(fmtStr, 1) ||
+    adjTag === "cr";
   const cleaned = raw.replace(/\b(dr|cr)\b/gi, "").replace(/[₹,\s]/g, "");
   const num = Number(cleaned);
   if (!Number.isFinite(num)) return 0;
-  return isCr ? -Math.abs(num) : num;
+  return isCr ? (num === 0 ? 0 : -Math.abs(num)) : num;
 }
 
-function parseTallyUnsignedCell(val: unknown): number {
+function parseTallyUnsignedCell(val: unknown, cellObj?: XLSX.CellObject): number {
   if (typeof val === "number") return Number.isFinite(val) ? Math.abs(val) : 0;
-  const raw = String(val ?? "").trim();
+  const raw = String(cellObj?.w ?? val ?? "").trim();
   if (!raw || raw === "-" || raw === "—") return 0;
   const cleaned = raw.replace(/\b(dr|cr)\b/gi, "").replace(/[₹,\s]/g, "");
   const num = Number(cleaned);
   return Number.isFinite(num) ? Math.abs(num) : 0;
+}
+
+const MONTH_ABBR_NUM: Record<string, string> = {
+  jan: "01",
+  feb: "02",
+  mar: "03",
+  apr: "04",
+  may: "05",
+  jun: "06",
+  jul: "07",
+  aug: "08",
+  sep: "09",
+  oct: "10",
+  nov: "11",
+  dec: "12",
+};
+
+export function parsePeriodEndDateScore(periodLabel: string): string {
+  const m = String(periodLabel || "").match(/to\s+(\d{1,2})[-/\s]+([A-Za-z]{3,9})[-/\s]+(\d{2,4})/i);
+  if (!m) return "";
+  const day = m[1].padStart(2, "0");
+  const mon = MONTH_ABBR_NUM[m[2].slice(0, 3).toLowerCase()] || "00";
+  const yr = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${yr}-${mon}-${day}`;
+}
+
+/**
+ * Deduplicates Tally ledgers by (zone_group, tally_party_name) keeping only the latest period's row.
+ * Prevents double-counting when multiple period snapshots exist in `tally_debtor_ledgers`.
+ */
+export function deduplicateLatestTallyLedgers(ledgers: TallyDebtorLedger[]): TallyDebtorLedger[] {
+  const bestByKey = new Map<string, TallyDebtorLedger>();
+  for (const row of ledgers) {
+    const key = `${row.zone_group.trim().toLowerCase()}::${row.tally_party_name.trim().toLowerCase()}`;
+    const existing = bestByKey.get(key);
+    if (!existing) {
+      bestByKey.set(key, row);
+      continue;
+    }
+    const rowEnd = parsePeriodEndDateScore(row.period_label);
+    const curEnd = parsePeriodEndDateScore(existing.period_label);
+    if (rowEnd > curEnd) {
+      bestByKey.set(key, row);
+    } else if (rowEnd === curEnd) {
+      if (String(row.updated_at || "") > String(existing.updated_at || "")) {
+        bestByKey.set(key, row);
+      }
+    }
+  }
+  return Array.from(bestByKey.values());
 }
 
 const PERIOD_REGEX =
@@ -233,8 +324,16 @@ export function parseTallyWorkbook(
     const sheet = wb.Sheets[sheetName];
     if (!sheet) continue;
 
+    const sheetRange = sheet["!ref"]
+      ? XLSX.utils.decode_range(sheet["!ref"])
+      : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
     const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
     if (matrix.length === 0) continue;
+
+    const getCell = (relRow: number, relCol: number): XLSX.CellObject | undefined => {
+      if (relCol < 0) return undefined;
+      return getSheetCellObj(sheet, sheetRange.s.r + relRow, sheetRange.s.c + relCol);
+    };
 
     // 1. Extract period_label from rows 1-12
     let sheetPeriod = "";
@@ -256,6 +355,7 @@ export function parseTallyWorkbook(
     let openingCol = -1;
     let debitCol = -1;
     let creditCol = -1;
+    let nettCol = -1;
     let closingCol = -1;
 
     const headerScanLimit = Math.min(18, matrix.length);
@@ -297,6 +397,8 @@ export function parseTallyWorkbook(
           s === "closing balance" ||
           s.includes("debit") ||
           s.includes("credit") ||
+          s.includes("nett") ||
+          s.includes("transactions") ||
           (s.includes("balance") && !/\d/.test(s))
         );
       });
@@ -314,7 +416,7 @@ export function parseTallyWorkbook(
     const cellLower = (rIdx: number, cIdx: number) =>
       String(headerRows[rIdx]?.[cIdx] ?? "").trim().toLowerCase();
 
-    // 1. Detect Debit & Credit columns first (scanning bottom-most sub-header row upward)
+    // 1. Detect Debit, Credit, and Nett Transactions columns first
     for (let r = headerRows.length - 1; r >= 0; r--) {
       for (let c = particularsCol + 1; c < maxCols; c++) {
         const s = cellLower(r, c);
@@ -322,14 +424,30 @@ export function parseTallyWorkbook(
           debitCol = c;
         } else if (creditCol === -1 && (s === "credit" || s === "cr" || s.includes("credit"))) {
           creditCol = c;
+        } else if (
+          nettCol === -1 &&
+          (s.includes("nett") || s === "net" || s.includes("net trans") || s === "transactions")
+        ) {
+          nettCol = c;
         }
       }
       if (debitCol !== -1 && creditCol !== -1) break;
     }
 
-    // 2. Detect Opening & Closing Balance columns without overlapping Debit/Credit
+    // Also scan combined vertical header labels for "Nett Transactions" (e.g. stacked "Nett" / "Transactions")
+    if (nettCol === -1 && debitCol === -1 && creditCol === -1) {
+      for (let c = particularsCol + 1; c < maxCols; c++) {
+        const combined = headerRows.map((_, r) => cellLower(r, c)).filter(Boolean).join(" ");
+        if (combined.includes("nett") || combined.includes("net trans") || combined.includes("transactions")) {
+          nettCol = c;
+          break;
+        }
+      }
+    }
+
+    // 2. Detect Opening & Closing Balance columns without overlapping Debit/Credit/Nett
     for (let c = particularsCol + 1; c < maxCols; c++) {
-      if (c === debitCol || c === creditCol) continue;
+      if (c === debitCol || c === creditCol || c === nettCol) continue;
       const combined = headerRows.map((_, r) => cellLower(r, c)).filter(Boolean).join(" ");
       if (openingCol === -1 && combined.includes("open")) {
         openingCol = c;
@@ -338,24 +456,30 @@ export function parseTallyWorkbook(
       }
     }
 
-    // 3. Fallback for "Balance" sub-headers positioned left of Debit / right of Credit
+    // 3. Fallback for "Balance" sub-headers positioned left of Debit/Nett / right of Credit/Nett
     if (openingCol === -1 || closingCol === -1) {
+      const midCol = debitCol !== -1 ? debitCol : nettCol;
+      const rightPivot = creditCol !== -1 ? creditCol : nettCol;
       for (let c = particularsCol + 1; c < maxCols; c++) {
-        if (c === debitCol || c === creditCol) continue;
+        if (c === debitCol || c === creditCol || c === nettCol) continue;
         const combined = headerRows.map((_, r) => cellLower(r, c)).filter(Boolean).join(" ");
         if (!combined.includes("balance")) continue;
-        if (openingCol === -1 && (debitCol === -1 || c < debitCol)) {
+        if (openingCol === -1 && (midCol === -1 || c < midCol)) {
           openingCol = c;
-        } else if (closingCol === -1 && (creditCol === -1 || c > creditCol)) {
+        } else if (closingCol === -1 && (rightPivot === -1 || c > rightPivot)) {
           closingCol = c;
         }
       }
     }
 
-    // 4. Positional fallback for standard Tally 5-col layout (Particulars | Opening | Debit | Credit | Closing)
-    if (debitCol === -1 && creditCol === -1 && openingCol !== -1 && closingCol !== -1 && closingCol - openingCol >= 3) {
-      debitCol = openingCol + 1;
-      creditCol = openingCol + 2;
+    // 4. Positional fallback for standard Tally 5-col (Opening | Debit | Credit | Closing) & 4-col (Opening | Nett | Closing)
+    if (debitCol === -1 && creditCol === -1 && openingCol !== -1 && closingCol !== -1) {
+      if (closingCol - openingCol >= 3) {
+        debitCol = openingCol + 1;
+        creditCol = openingCol + 2;
+      } else if (nettCol === -1 && closingCol - openingCol === 2) {
+        nettCol = openingCol + 1;
+      }
     }
 
     // 3. Parse party rows
@@ -378,11 +502,44 @@ export function parseTallyWorkbook(
       }
 
       const openingVal =
-        openingCol !== -1 ? parseTallyBalanceCell(row[openingCol], row[openingCol + 1]) : 0;
-      const debitVal = debitCol !== -1 ? parseTallyUnsignedCell(row[debitCol]) : 0;
-      const creditVal = creditCol !== -1 ? parseTallyUnsignedCell(row[creditCol]) : 0;
+        openingCol !== -1
+          ? parseTallyBalanceCell(
+              row[openingCol],
+              getCell(r, openingCol),
+              row[openingCol + 1],
+              getCell(r, openingCol + 1)
+            )
+          : 0;
+
+      let debitVal = debitCol !== -1 ? parseTallyUnsignedCell(row[debitCol], getCell(r, debitCol)) : 0;
+      let creditVal = creditCol !== -1 ? parseTallyUnsignedCell(row[creditCol], getCell(r, creditCol)) : 0;
+
+      // Support 4-col Tally exports with single "Nett Transactions" column
+      if (debitCol === -1 && creditCol === -1 && nettCol !== -1) {
+        const nettVal = parseTallyBalanceCell(
+          row[nettCol],
+          getCell(r, nettCol),
+          row[nettCol + 1],
+          getCell(r, nettCol + 1)
+        );
+        if (nettVal >= 0) {
+          debitVal = nettVal;
+          creditVal = 0;
+        } else {
+          debitVal = 0;
+          creditVal = Math.abs(nettVal);
+        }
+      }
+
       const closingVal =
-        closingCol !== -1 ? parseTallyBalanceCell(row[closingCol], row[closingCol + 1]) : 0;
+        closingCol !== -1
+          ? parseTallyBalanceCell(
+              row[closingCol],
+              getCell(r, closingCol),
+              row[closingCol + 1],
+              getCell(r, closingCol + 1)
+            )
+          : 0;
 
       // Skip zero/empty decorative rows
       if (openingVal === 0 && debitVal === 0 && creditVal === 0 && closingVal === 0) {

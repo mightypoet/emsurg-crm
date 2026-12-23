@@ -7,7 +7,7 @@ import {
   computeUnifiedPartySummaries,
 } from "./analytics";
 import { daysBetween, DIVISIONS, formatINR, formatPercent, FY_MONTHS } from "./format";
-import { formatShortZoneName } from "./tallyExtractor";
+import { deduplicateLatestTallyLedgers, formatShortZoneName } from "./tallyExtractor";
 import {
   ConfigItem,
   DistributorDirectoryEntry,
@@ -350,10 +350,11 @@ function describeScope(intent: AnalyticsIntent): string {
 
 function executeTallyAnalyticsIntent(
   allInvoices: InvoiceRecord[],
-  tallyLedgers: TallyDebtorLedger[],
+  rawTallyLedgers: TallyDebtorLedger[],
   intent: AnalyticsIntent,
   engine: "gemini" | "deterministic"
 ): AiAnalyticsResponse {
+  const tallyLedgers = deduplicateLatestTallyLedgers(rawTallyLedgers);
   if (tallyLedgers.length === 0) {
     return {
       answer:

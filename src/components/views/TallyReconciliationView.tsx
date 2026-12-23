@@ -20,9 +20,14 @@ import {
   Landmark,
   Printer,
   Search,
+  Trash2,
 } from "lucide-react";
 import { downloadCSV, formatINR, formatPercent } from "@/lib/format";
-import { formatShortZoneName } from "@/lib/tallyExtractor";
+import {
+  deduplicateLatestTallyLedgers,
+  formatShortZoneName,
+  parsePeriodEndDateScore,
+} from "@/lib/tallyExtractor";
 import { ConfigItem, InvoiceRecord, TallyDebtorLedger } from "@/lib/types";
 
 interface TallyReconciliationViewProps {
@@ -43,7 +48,10 @@ export function TallyReconciliationView({
   onOpenInstituteLedger,
 }: TallyReconciliationViewProps) {
   const periods = useMemo(
-    () => Array.from(new Set(ledgers.map((l) => l.period_label))),
+    () =>
+      Array.from(new Set(ledgers.map((l) => l.period_label))).sort((a, b) =>
+        parsePeriodEndDateScore(b).localeCompare(parsePeriodEndDateScore(a))
+      ),
     [ledgers]
   );
   const [selectedPeriod, setSelectedPeriod] = useState<string>("ALL");
@@ -51,6 +59,7 @@ export function TallyReconciliationView({
   const [statusFilter, setStatusFilter] = useState<"ALL" | "UNMAPPED" | "VARIANCE">("ALL");
   const [search, setSearch] = useState("");
   const [savingParty, setSavingParty] = useState<string | null>(null);
+  const [deletingPeriod, setDeletingPeriod] = useState(false);
 
   const activePeriod =
     selectedPeriod !== "ALL" && periods.includes(selectedPeriod)
@@ -59,10 +68,15 @@ export function TallyReconciliationView({
       ? periods[0]
       : "ALL";
 
-  const periodLedgers = useMemo(
-    () => (activePeriod === "ALL" ? ledgers : ledgers.filter((l) => l.period_label === activePeriod)),
-    [ledgers, activePeriod]
-  );
+  const periodLedgers = useMemo(() => {
+    if (activePeriod === "ALL") {
+      return deduplicateLatestTallyLedgers(ledgers);
+    }
+    return ledgers.filter((l) => l.period_label === activePeriod);
+  }, [ledgers, activePeriod]);
+
+  const oldestPeriod = periods.length > 1 ? periods[periods.length - 1] : null;
+  const periodToDelete = activePeriod !== "ALL" ? activePeriod : oldestPeriod;
 
   const crmInstitutes = useMemo(() => {
     const set = new Set<string>();
@@ -217,6 +231,32 @@ export function TallyReconciliationView({
     }
   };
 
+  const handleDeleteOldPeriod = async () => {
+    if (!periodToDelete) return;
+    if (
+      !window.confirm(
+        `Delete all Tally ledger rows for period "${periodToDelete}"? Latest uploaded period snapshots will remain intact.`
+      )
+    ) {
+      return;
+    }
+    setDeletingPeriod(true);
+    try {
+      const res = await fetch(`/api/tally?period=${encodeURIComponent(periodToDelete)}`, {
+        method: "DELETE",
+        cache: "no-store",
+      });
+      if (res.ok) {
+        if (selectedPeriod === periodToDelete) {
+          setSelectedPeriod("ALL");
+        }
+        await onRefresh();
+      }
+    } finally {
+      setDeletingPeriod(false);
+    }
+  };
+
   const handleExportCSV = () => {
     downloadCSV(
       `EMSURG_Tally_Reconciliation_${activePeriod.replace(/\s+/g, "_")}.csv`,
@@ -283,19 +323,37 @@ export function TallyReconciliationView({
         </div>
 
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 no-print w-full sm:w-auto">
-          {periods.length > 1 && (
-            <select
-              value={activePeriod}
-              onChange={(e) => setSelectedPeriod(e.target.value)}
-              className="min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs font-semibold text-slate-800"
-            >
-              <option value="ALL">All Periods</option>
-              {periods.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+          {periods.length >= 1 && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <select
+                value={activePeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value)}
+                className="min-h-[44px] sm:min-h-0 h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs font-semibold text-slate-800"
+              >
+                {periods.length > 1 && <option value="ALL">All Periods (Latest Snapshot)</option>}
+                {periods.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              {periodToDelete && (
+                <button
+                  type="button"
+                  disabled={deletingPeriod}
+                  onClick={handleDeleteOldPeriod}
+                  title={`Delete Tally rows for period: ${periodToDelete}`}
+                  className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-60 text-xs font-semibold text-rose-700 cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {deletingPeriod
+                    ? "Deleting..."
+                    : activePeriod !== "ALL"
+                    ? `Delete Period`
+                    : `Delete Old Period (${periodToDelete})`}
+                </button>
+              )}
+            </div>
           )}
           <div className="grid grid-cols-2 sm:flex gap-2">
             <button

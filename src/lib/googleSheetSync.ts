@@ -10,7 +10,12 @@ import {
   stripKey,
 } from "./normalize";
 import { listConfigAliases } from "./queries";
-import { defaultDateFromSheetName, parseExcelDate, parseNum } from "./rawSheetExtractor";
+import {
+  defaultDateFromSheetName,
+  formatScopedInvoiceNo,
+  parseExcelDate,
+  parseNum,
+} from "./rawSheetExtractor";
 import { supabase } from "./supabase";
 import { ConfigCategory, DivisionName, DoctorPayoutStatus, PaymentMode } from "./types";
 
@@ -155,6 +160,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
     const prodRaw = String(row[1] ?? "").trim();
     const invNoRaw = String(row[4] ?? "").trim();
     const parsedDate = parseSheetDateCell(row[0]);
+    const scopedInvNo = formatScopedInvoiceNo(invNoRaw, monthTab, parsedDate || lastDate);
     const instRaw = String(row[2] ?? "").trim();
     const qtyRaw = parseNum(row[3]);
     const rawAmount = parseNum(row[5]);
@@ -268,8 +274,8 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
     }
 
     // 2. Duplicate Invoice No within the same sheet payload merges into its existing parent
-    if (invNoRaw && byInvNo.has(invNoRaw.toLowerCase())) {
-      const target = byInvNo.get(invNoRaw.toLowerCase())!;
+    if (scopedInvNo && byInvNo.has(scopedInvNo.toLowerCase())) {
+      const target = byInvNo.get(scopedInvNo.toLowerCase())!;
       target.items.push({
         product_name: canonProduct,
         manufacturer: canonMfr,
@@ -324,7 +330,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
     });
 
     const finalInvNo =
-      invNoRaw || `UNNUMBERED-${(monthTab || "SHEET").replace(/\s+/g, "")}-${groups.length + 1}`;
+      scopedInvNo || `UNNUMBERED-${(monthTab || "SHEET").replace(/\s+/g, "")}-${groups.length + 1}`;
 
     const grp: ParsedSheetInvoice = {
       invoice_no: finalInvNo,

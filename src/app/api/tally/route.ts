@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  deleteTallyLedgersByPeriod,
   listPartyMappings,
   listTallyLedgers,
   TallyLedgerUpsertInput,
@@ -32,6 +33,26 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to upsert Tally ledgers" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    let period = req.nextUrl.searchParams.get("period")?.trim() || "";
+    if (!period) {
+      const body = (await req.json().catch(() => ({}))) as { period_label?: string };
+      period = body.period_label?.trim() || "";
+    }
+    if (!period) {
+      return NextResponse.json({ error: "period parameter is required" }, { status: 400 });
+    }
+    const result = await deleteTallyLedgersByPeriod(period);
+    return NextResponse.json(result);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to delete Tally period" },
       { status: 500 }
     );
   }

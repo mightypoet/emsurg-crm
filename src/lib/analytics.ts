@@ -1,5 +1,6 @@
 import { daysBetween, DIVISIONS, FY_MONTHS } from "./format";
 import { inferItemDivision } from "./normalize";
+import { deduplicateLatestTallyLedgers } from "./tallyExtractor";
 import {
   DistributorDirectoryEntry,
   DivisionName,
@@ -782,7 +783,7 @@ export function buildUnifiedPartyLedger(
   const targetKey = normPartyKey(partyNameOrKey);
 
   const dirList = sources.distributorDirectory ?? [];
-  const tallyList = sources.tallyLedgers ?? [];
+  const tallyList = deduplicateLatestTallyLedgers(sources.tallyLedgers ?? []);
   const manualList = sources.partyLedgerEntries ?? [];
 
   const dirEntry = dirList.find((d) => normPartyKey(d.party_name) === targetKey) ?? null;
@@ -1051,26 +1052,30 @@ export function buildUnifiedPartyLedger(
 }
 
 export function computeUnifiedPartySummaries(sources: UnifiedLedgerSources): UnifiedPartySummary[] {
+  const dedupedSources: UnifiedLedgerSources = {
+    ...sources,
+    tallyLedgers: deduplicateLatestTallyLedgers(sources.tallyLedgers ?? []),
+  };
   const partyNamesByKey = new Map<string, string>();
-  for (const d of sources.distributorDirectory ?? []) {
+  for (const d of dedupedSources.distributorDirectory ?? []) {
     const k = normPartyKey(d.party_name);
     if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, d.party_name);
   }
-  for (const inv of sources.invoices) {
+  for (const inv of dedupedSources.invoices) {
     const k = normPartyKey(inv.institute_name);
     if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, inv.institute_name);
   }
-  for (const m of sources.partyLedgerEntries ?? []) {
+  for (const m of dedupedSources.partyLedgerEntries ?? []) {
     const k = normPartyKey(m.party_name);
     if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, m.party_name);
   }
-  for (const t of sources.tallyLedgers ?? []) {
+  for (const t of dedupedSources.tallyLedgers ?? []) {
     const name = t.crm_institute_name || "";
     const k = normPartyKey(name);
     if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, name);
   }
 
   return Array.from(partyNamesByKey.values())
-    .map((name) => buildUnifiedPartyLedger(name, sources).summary)
+    .map((name) => buildUnifiedPartyLedger(name, dedupedSources).summary)
     .sort((a, b) => Math.max(b.totalDebit, b.netClosingBalance) - Math.max(a.totalDebit, a.netClosingBalance));
 }

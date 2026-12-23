@@ -11,6 +11,7 @@ import {
   stripKey,
 } from "./normalize";
 import { getSeedMetaMap } from "./seed";
+import { formatScopedInvoiceNo } from "./rawSheetExtractor";
 import { supabase } from "./supabase";
 import {
   ConfigCategory,
@@ -786,6 +787,8 @@ export function groupRawRowsToInvoices(
     if (!prodRaw || /^(total|grand total|sub\s*total)$/i.test(prodRaw)) continue;
 
     const invNoRaw = r.invoice_no?.trim() || "";
+    const invDatePeek = r.invoice_date?.trim() || lastDate;
+    const scopedInvNo = formatScopedInvoiceNo(invNoRaw, undefined, invDatePeek);
     const canonProduct = canonicalizeName("product", prodRaw);
     const cleanMfr = (r.manufacturer || "").trim();
     const canonMfr = cleanMfr ? canonicalizeName("manufacturer", cleanMfr) : "";
@@ -818,8 +821,8 @@ export function groupRawRowsToInvoices(
       continue;
     }
 
-    if (invNoRaw && byInvoiceNo.has(invNoRaw.toLowerCase())) {
-      const target = byInvoiceNo.get(invNoRaw.toLowerCase())!;
+    if (scopedInvNo && byInvoiceNo.has(scopedInvNo.toLowerCase())) {
+      const target = byInvoiceNo.get(scopedInvNo.toLowerCase())!;
       target.items.push({
         product_name: canonProduct,
         manufacturer: canonMfr,
@@ -867,7 +870,7 @@ export function groupRawRowsToInvoices(
     });
 
     const paymentMode = normalizePaymentMode(r.payment_mode);
-    const invoiceNo = invNoRaw || `UNNUMBERED-${groups.length + 1}`;
+    const invoiceNo = scopedInvNo || `UNNUMBERED-${groups.length + 1}`;
 
     const grp: GroupedImportInvoice = {
       invoice_no: invoiceNo,
@@ -1516,6 +1519,25 @@ export async function savePartyMapping(
   if (updErr) throw new Error(updErr.message);
 
   return { tally_party_name: cleanTally, crm_institute_name: cleanCrm };
+}
+
+export async function deleteTallyLedgersByPeriod(
+  periodLabel: string
+): Promise<{ deletedCount: number; period_label: string }> {
+  const cleanPeriod = periodLabel.trim();
+  if (!cleanPeriod) throw new Error("Period label is required");
+
+  const { data, error } = await supabase
+    .from("tally_debtor_ledgers")
+    .delete()
+    .eq("period_label", cleanPeriod)
+    .select("id");
+
+  if (error) throw new Error(error.message);
+  return {
+    deletedCount: (data ?? []).length,
+    period_label: cleanPeriod,
+  };
 }
 
 // --- RE-TAG DIVISIONS UTILITY (Dialysis / MDL / NPWT / Bonesurg / Arthroscopy) ---

@@ -188,6 +188,43 @@ export function isMonthlySheetName(name: string): boolean {
   return MONTHLY_TAB_REGEX.test(trimmed);
 }
 
+export function formatScopedInvoiceNo(
+  rawInvNo: string,
+  monthTab?: string,
+  invoiceDate?: string
+): string {
+  const clean = String(rawInvNo ?? "").trim();
+  if (!clean) return "";
+
+  // Formal tax invoices (contain EMS/ or FY suffix like /26-27) & already-scoped numbers stay verbatim
+  if (
+    /ems\//i.test(clean) ||
+    /\/2\d-2\d/i.test(clean) ||
+    /^UNNUMBERED-/i.test(clean) ||
+    /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\d{2}-/i.test(clean)
+  ) {
+    return clean;
+  }
+
+  const toShortTag = (iso: string): string => {
+    const { financialMonth } = deriveFinancialMonth(iso);
+    const [mon = "", yr = ""] = financialMonth.split(" ");
+    return `${mon.slice(0, 3)}${yr.slice(-2)}`;
+  };
+
+  let monthTag = "";
+  const cleanTab = String(monthTab ?? "").trim();
+  if (cleanTab && isMonthlySheetName(cleanTab)) {
+    monthTag = toShortTag(defaultDateFromSheetName(cleanTab));
+  } else if (invoiceDate && /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate.trim())) {
+    monthTag = toShortTag(invoiceDate.trim());
+  } else if (cleanTab) {
+    monthTag = cleanTab.replace(/\s+/g, "");
+  }
+
+  return monthTag ? `${monthTag}-${clean}` : clean;
+}
+
 export function defaultDateFromSheetName(sheetName: string): string {
   const match = sheetName.match(MONTHLY_TAB_REGEX);
   if (!match) return new Date().toISOString().slice(0, 10);
@@ -369,6 +406,7 @@ export function extractGroupedInvoicesFromSheet(
 
     const invNoRaw = String(getCell(row, "invoice_no") ?? "").trim();
     const parsedDate = parseExcelDate(getCell(row, "invoice_date"));
+    const scopedInvNo = formatScopedInvoiceNo(invNoRaw, sheetName, parsedDate || lastDate);
     const instRaw = String(getCell(row, "institute") ?? "").trim();
     const docRaw = String(getCell(row, "doctor") ?? "").trim();
     const caseRaw = String(getCell(row, "case_type") ?? "").trim();
@@ -465,8 +503,8 @@ export function extractGroupedInvoicesFromSheet(
     }
 
     // 2. Repeated Invoice No on the same sheet appends to that parent invoice
-    if (invNoRaw && byInvNo.has(invNoRaw.toLowerCase())) {
-      const target = byInvNo.get(invNoRaw.toLowerCase())!;
+    if (scopedInvNo && byInvNo.has(scopedInvNo.toLowerCase())) {
+      const target = byInvNo.get(scopedInvNo.toLowerCase())!;
       target.items.push({
         id: `${sheetName}-item-${idx}`,
         product_name: canonProduct,
@@ -515,7 +553,7 @@ export function extractGroupedInvoicesFromSheet(
     });
 
     const finalInvNo =
-      invNoRaw || `UNNUMBERED-${sheetName.replace(/\s+/g, "")}-${groups.length + 1}`;
+      scopedInvNo || `UNNUMBERED-${sheetName.replace(/\s+/g, "")}-${groups.length + 1}`;
 
     const grp: ExtractedInvoice = {
       id: `${sheetName}-grp-${idx}-${finalInvNo}`,

@@ -175,7 +175,9 @@ export function parseQuestionDeterministically(
   let division: DivisionName | "ALL" = "ALL";
   if (/\barthro/i.test(q)) division = "Arthroscopy";
   else if (/\bbone/i.test(q) || /\btrauma\b/i.test(q)) division = "Bonesurg";
-  else if (/\bnpwt\b/i.test(q) || /\bwound\b/i.test(q)) division = "NPWT";
+  else if (/\bnpwt\b/i.test(q) || /\bwound\b/i.test(q) || /\bcell\s*surg\b/i.test(q)) division = "NPWT";
+  else if (/\bspine\b|\btecres\b|\bteknimed\b|\bkypho\b|\bcure\s*surgical/i.test(q)) division = "Spine";
+  else if (/\bothers?\b|\bmedbone\b|\bextra\b/i.test(q)) division = "Others";
   else if (
     (/\bdialysis\b|\bbicarb|\bcitrate|\bhemodialysis\b/i.test(q)) &&
     !/\btally\b|\bdebtors dialysis\b|\bzone/i.test(q)
@@ -1754,7 +1756,7 @@ Convert the user's analytics question into a strict JSON object matching this sc
   "groupBy": "division" | "month" | "institute" | "doctor" | "case_type" | "product" | "manufacturer" | "sales_rep" | "payment_mode" | "ageing" | "tally_zone" | "tally_party" | "tally_reconciliation" | "unified_ledger",
   "metric": "revenue" | "collection" | "pending_due" | "units" | "cases" | "efficiency" | "doctor_payout",
   "chartType": "pie" | "donut" | "bar" | "stacked_bar" | "line",
-  "division": "ALL" | "Arthroscopy" | "Bonesurg" | "NPWT" | "Dialysis" | "MDL",
+  "division": "ALL" | "Arthroscopy" | "Bonesurg" | "NPWT" | "Dialysis" | "MDL" | "Spine" | "Others",
   "fromMonth": "YYYY-MM or null",
   "toMonth": "YYYY-MM or null",
   "caseTypes": ["exact match from catalog.caseTypes"] or null,

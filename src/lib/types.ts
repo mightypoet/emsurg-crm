@@ -1,4 +1,11 @@
-export type DivisionName = "Arthroscopy" | "Bonesurg" | "NPWT" | "Dialysis" | "MDL";
+export type DivisionName =
+  | "Arthroscopy"
+  | "Bonesurg"
+  | "NPWT"
+  | "Dialysis"
+  | "MDL"
+  | "Spine"
+  | "Others";
 
 export type ConfigCategory =
   | "institute"

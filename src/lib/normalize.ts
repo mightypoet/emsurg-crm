@@ -60,6 +60,11 @@ const KNOWN_MANUFACTURER_ALIASES: Record<string, string> = {
   "b. braun": "B. Braun",
   "b.braun": "B. Braun",
   bbraun: "B. Braun",
+  tecres: "Tecres",
+  tecrecs: "Tecres",
+  tecrec: "Tecres",
+  "cure surgical": "Cure Surgicals",
+  "cure surgicals": "Cure Surgicals",
 };
 
 const KNOWN_CASE_TYPE_ALIASES: Record<string, string> = {
@@ -405,14 +410,20 @@ export function findFuzzyCandidates(
 }
 
 const ARTHROSCOPY_MFR_REGEX =
-  /\b(smith(?:\s*(?:&|and)\s*nephew)?|s\s*&\s*n|osteocare|osteo\s*care|local|m\.?\s*j\.?\s*surgical|\bmj)\b/i;
+  /\b(smith(?:\s*(?:&|and)\s*nephew)?|s\s*&\s*n|osteocare|osteo\s*care|local|m\.?\s*j\.?\s*surgical|\bmj|euro\s*screw)\b/i;
 
-const DIALYSIS_MFR_REGEX = /\b(dialysis|dc|fluid|fresenius|nipro|b\.?\s*braun|bbraun|consumables)\b/i;
+const DIALYSIS_MFR_REGEX =
+  /\b(dialysis|dc|fluid|fresenius|nipro|b\.?\s*braun|bbraun|consumables|raw\s*material)\b/i;
 
-const MDL_MFR_REGEX =
-  /\b(mdl|needle|tecres|tecrecs|tecrec|kypho|cure\s*surgicals?|teknimed|cell\s*surg|cellsurg|medicine|extra|raw\s*material|euro\s*screw)\b/i;
+const NPWT_MFR_REGEX = /\b(npwt|cell\s*surg|cellsurg)\b/i;
 
-const BONESURG_MFR_REGEX = /\b(bonesurg|medbone)\b/i;
+const BONESURG_MFR_REGEX = /\bbonesurg\b/i;
+
+const SPINE_MFR_REGEX = /\b(tecres|tecrecs|tecrec|teknimed|kypho|cure\s*surgicals?|spine)\b/i;
+
+const MDL_MFR_REGEX = /\b(mdl|needle|medicine)\b/i;
+
+const OTHERS_MFR_REGEX = /\b(medbone|extra|others?)\b/i;
 
 export function isArthroscopyManufacturer(raw?: string): boolean {
   const s = (raw || "").trim();
@@ -428,6 +439,8 @@ export function inferDivision(params: {
   fallback?: DivisionName;
 }): DivisionName {
   const explicit = (params.explicitDivision || "").trim().toLowerCase();
+  if (explicit.includes("spine")) return "Spine";
+  if (explicit.includes("other")) return "Others";
   if (explicit.includes("dialys")) return "Dialysis";
   if (/\bmdl\b/i.test(explicit)) return "MDL";
   if (explicit.includes("npwt") || explicit.includes("wound")) return "NPWT";
@@ -440,7 +453,7 @@ export function inferDivision(params: {
   const mfrAndProd = `${mfr} ${prod}`.trim();
   const fullBlob = `${mfr} ${prod} ${ct}`.trim();
 
-  // 1. Dialysis (brands & consumables checked first)
+  // 1. Dialysis: Fluid, DC, Fresenius, Dialysis, Consumables, Raw Material, Nipro, B. Braun & dialysis consumables
   if (
     DIALYSIS_MFR_REGEX.test(mfr) ||
     mfrAndProd.includes("dialys") ||
@@ -482,50 +495,39 @@ export function inferDivision(params: {
     return "Dialysis";
   }
 
-  // 2. NPWT (checked before Arthroscopy because Smith & Nephew also supplies NPWT Canister/PICO/RENASYS)
+  // 2. NPWT: NPWT, Cell Surg & wound/canister kits
   if (
+    NPWT_MFR_REGEX.test(mfr) ||
     /\bnpwt\b/i.test(fullBlob) ||
     mfrAndProd.includes("pico") ||
     mfrAndProd.includes("renasys") ||
     mfrAndProd.includes("canister") ||
     mfrAndProd.includes("wound care") ||
     mfrAndProd.includes("foam dressing") ||
+    mfrAndProd.includes("cell surg") ||
     /(premium|economy)\s+(small|medium|large)\s+kit/i.test(prod)
   ) {
     return "NPWT";
   }
 
-  // 3. Bonesurg
+  // 3. Bonesurg: Bonesurg
   if (
     BONESURG_MFR_REGEX.test(mfr) ||
     mfrAndProd.includes("bonesurg") ||
-    mfrAndProd.includes("locking plate") ||
-    /\b(lcp|pfna|dhs)\b/i.test(mfrAndProd) ||
-    mfrAndProd.includes("bipolar") ||
-    mfrAndProd.includes("distal radius") ||
-    mfrAndProd.includes("proximal tibia") ||
-    mfrAndProd.includes("prosthesis") ||
-    (!MDL_MFR_REGEX.test(mfr) && mfrAndProd.includes("trauma")) ||
-    ((!mfr || BONESURG_MFR_REGEX.test(mfr)) && /bone\s*graft/i.test(prod))
+    (!mfr &&
+      (mfrAndProd.includes("locking plate") ||
+        /\b(lcp|pfna|dhs)\b/i.test(mfrAndProd) ||
+        mfrAndProd.includes("bipolar") ||
+        mfrAndProd.includes("distal radius") ||
+        mfrAndProd.includes("proximal tibia") ||
+        mfrAndProd.includes("prosthesis")))
   ) {
     return "Bonesurg";
   }
 
-  // 4. MDL (manufacturers and MDL spine/interventional/needle/cement/biopsy product keywords)
+  // 4. Spine: Tecres, Teknimed, Kypho, Cure Surgicals
   if (
-    MDL_MFR_REGEX.test(mfr) ||
-    /\bmdl\b/i.test(fullBlob) ||
-    fullBlob.includes("mdl-") ||
-    fullBlob.includes("mdl ") ||
-    prod.includes("pickup needle") ||
-    prod.includes("jamblu") ||
-    prod.includes("jamble") ||
-    prod.includes("jamshidi") ||
-    prod.includes("osteo j") ||
-    prod.includes("huber needle") ||
-    prod.includes("bone marrow needle") ||
-    /\billy\b/i.test(prod) ||
-    prod.includes("chemoport") ||
+    SPINE_MFR_REGEX.test(mfr) ||
     prod.includes("mendec") ||
     prod.includes("cemex") ||
     prod.includes("kypho") ||
@@ -538,23 +540,40 @@ export function inferDivision(params: {
     prod.includes("peek cage") ||
     prod.includes("baguera") ||
     prod.includes("romeo 2") ||
-    prod.includes("cement filler") ||
-    prod.includes("cell surg") ||
-    prod.includes("round drape") ||
-    prod.includes("inside drape") ||
-    prod.includes("bionic screw")
+    prod.includes("cement filler")
+  ) {
+    return "Spine";
+  }
+
+  // 5. MDL: Needle, Medicine, MDL
+  if (
+    MDL_MFR_REGEX.test(mfr) ||
+    /\bmdl\b/i.test(fullBlob) ||
+    fullBlob.includes("mdl-") ||
+    fullBlob.includes("mdl ") ||
+    (!isArthroscopyManufacturer(mfr) &&
+      (prod.includes("pickup needle") ||
+        prod.includes("jamblu") ||
+        prod.includes("jamble") ||
+        prod.includes("jamshidi") ||
+        prod.includes("osteo j") ||
+        prod.includes("huber needle") ||
+        prod.includes("bone marrow needle") ||
+        /\billy\b/i.test(prod) ||
+        prod.includes("chemoport") ||
+        prod.includes("bionic screw")))
   ) {
     return "MDL";
   }
 
-  // 5. Arthroscopy strictly maps to these 4 manufacturers: Smith (Smith & Nephew, Smith), Osteocare, Local, MJ Surgical
+  // 6. Arthroscopy: Smith (Smith & Nephew), Osteocare, Local, MJ Surgical, Euroscrew
   if (isArthroscopyManufacturer(mfr)) {
     return "Arthroscopy";
   }
 
-  // Any other non-empty manufacturer that didn't match Dialysis / NPWT / Bonesurg / the 4 Arthroscopy brands tags as MDL (never Arthroscopy)
-  if (mfr) {
-    return "MDL";
+  // 7. Others: Medbone, Extra & any unmapped non-empty manufacturer
+  if (OTHERS_MFR_REGEX.test(mfr) || mfr) {
+    return "Others";
   }
 
   // Manufacturer missing: inspect product/case keywords
@@ -572,7 +591,7 @@ export function inferDivision(params: {
     return "Arthroscopy";
   }
 
-  return params.fallback ?? "Arthroscopy";
+  return params.fallback ?? "Others";
 }
 
 export function inferItemDivision(
@@ -583,9 +602,9 @@ export function inferItemDivision(
   const prod = (item.product_name || "").trim().toLowerCase();
   const mfrAndProd = `${mfr} ${prod}`.trim();
 
-  // Enforce strict line-item brand boundaries first
+  // Enforce strict 7-division line-item brand boundaries first
   if (
-    /\bnpwt\b/i.test(mfr) ||
+    NPWT_MFR_REGEX.test(mfr) ||
     /\bnpwt\b/i.test(prod) ||
     mfrAndProd.includes("pico") ||
     mfrAndProd.includes("renasys") ||
@@ -609,13 +628,16 @@ export function inferItemDivision(
     return "Arthroscopy";
   }
 
+  if (SPINE_MFR_REGEX.test(mfr)) {
+    return "Spine";
+  }
+
   if (MDL_MFR_REGEX.test(mfr)) {
     return "MDL";
   }
 
-  // Non-empty unrecognized brand goes strictly to MDL (never Arthroscopy / Dialysis / Bonesurg / NPWT)
-  if (mfr) {
-    return "MDL";
+  if (OTHERS_MFR_REGEX.test(mfr) || mfr) {
+    return "Others";
   }
 
   return inferDivision({
@@ -629,8 +651,10 @@ const DIVISION_PRIORITY: DivisionName[] = [
   "Arthroscopy",
   "Bonesurg",
   "NPWT",
+  "Spine",
   "Dialysis",
   "MDL",
+  "Others",
 ];
 
 export function inferDivisionFromItems(

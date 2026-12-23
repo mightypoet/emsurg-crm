@@ -20,24 +20,32 @@ interface DivisionDashboardViewProps {
 
 const DIVISION_META: Record<DivisionName, { subtitle: string; badge: string }> = {
   Arthroscopy: {
-    subtitle: "Smith & Nephew, Osteocare, Local & MJ Surgical — Sports Medicine, Shoulder & Knee",
+    subtitle: "Smith & Nephew, Osteocare, Local, MJ Surgical & Euroscrew — Sports Medicine, Shoulder & Knee",
     badge: "bg-teal-600",
   },
   Bonesurg: {
-    subtitle: "Trauma Locking Plates, Intramedullary Nails, DHS & Joint Fixation Systems",
+    subtitle: "Bonesurg Trauma Plates, Bone Substitutes & Joint Fixation Systems",
     badge: "bg-sky-600",
   },
   NPWT: {
-    subtitle: "PICO 7, RENASYS Touch Canisters & Negative Pressure Wound Therapy Kits",
+    subtitle: "NPWT & Cell Surg — PICO, RENASYS Canisters & Negative Pressure Wound Therapy Kits",
     badge: "bg-amber-500",
   },
   Dialysis: {
-    subtitle: "DC Dry Citrate Powder, Bicarbonate Cartridges, Hemodialysis & Renal Care Consumables",
+    subtitle: "Fluid, DC, Fresenius, Dialysis, Consumables, Raw Material, Nipro & B. Braun — Renal Care",
     badge: "bg-violet-600",
   },
   MDL: {
-    subtitle: "MDL Diagnostics, Speciality Implants & Distributor Lines",
+    subtitle: "Needle, Medicine & MDL Interventional Speciality Lines",
     badge: "bg-rose-600",
+  },
+  Spine: {
+    subtitle: "Tecres, Teknimed, Kypho & Cure Surgicals — Vertebroplasty, Kyphoplasty & Spine Cement",
+    badge: "bg-indigo-600",
+  },
+  Others: {
+    subtitle: "Medbone, Extra & Miscellaneous Surgical / Ancillary Lines",
+    badge: "bg-slate-700",
   },
 };
 

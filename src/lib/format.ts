@@ -13,7 +13,15 @@ export const FY_MONTHS = [
   { monthKey: "2027-03", financialMonth: "March 2027", shortLabel: "Mar 27" },
 ] as const;
 
-export const DIVISIONS = ["Arthroscopy", "Bonesurg", "NPWT", "Dialysis", "MDL"] as const;
+export const DIVISIONS = [
+  "Arthroscopy",
+  "Bonesurg",
+  "NPWT",
+  "Dialysis",
+  "MDL",
+  "Spine",
+  "Others",
+] as const;
 export const PAYMENT_MODES = ["NEFT", "Cheque", "Cash", "UPI", "Credit"] as const;
 
 const MONTH_NAMES = [

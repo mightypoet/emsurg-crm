@@ -68,6 +68,8 @@ const DIV_COLORS: Record<DivisionName, { stroke: string; bg: string; badge: stri
   NPWT: { stroke: "#f59e0b", bg: "bg-amber-500", badge: "bg-amber-50 text-amber-800 border-amber-200" },
   Dialysis: { stroke: "#7c3aed", bg: "bg-violet-600", badge: "bg-violet-50 text-violet-800 border-violet-200" },
   MDL: { stroke: "#e11d48", bg: "bg-rose-600", badge: "bg-rose-50 text-rose-800 border-rose-200" },
+  Spine: { stroke: "#4f46e5", bg: "bg-indigo-600", badge: "bg-indigo-50 text-indigo-800 border-indigo-200" },
+  Others: { stroke: "#475569", bg: "bg-slate-600", badge: "bg-slate-100 text-slate-800 border-slate-300" },
 };
 
 export function DivisionSplitChart({ divisions, onSelectDivision }: DivisionSplitProps) {

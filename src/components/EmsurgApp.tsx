@@ -13,7 +13,6 @@ import {
   Plus,
   Menu,
   X,
-  Activity,
   Bot,
   Landmark,
 } from "lucide-react";
@@ -219,15 +218,19 @@ export function EmsurgApp({
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       {/* Sidebar Desktop */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-slate-900 text-slate-100 border-r border-slate-800 z-30">
-        <div className="px-5 py-5 border-b border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center shadow-sm">
-              <Activity className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <div className="font-bold text-base tracking-tight text-white">EMSURG CRM</div>
-              <div className="text-[11px] text-slate-400">Emsurg Healthcare (India)</div>
-            </div>
+        <div className="px-4 py-4 border-b border-slate-800">
+          <div className="bg-white rounded-xl px-3 py-2 shadow-sm flex items-center justify-center">
+            <img
+              src="/emsurg-logo.png"
+              alt="EMSURG — Surging Ahead"
+              className="h-11 w-auto object-contain"
+            />
+          </div>
+          <div className="mt-2.5 flex items-center justify-between px-1">
+            <span className="text-[11px] font-bold tracking-wider uppercase text-teal-400">
+              EMSURG CRM
+            </span>
+            <span className="text-[10px] text-slate-400 truncate">Emsurg Healthcare</span>
           </div>
         </div>
 
@@ -276,14 +279,17 @@ export function EmsurgApp({
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-72 max-w-[85vw] bg-slate-900 text-white flex flex-col h-full z-10 shadow-2xl">
-            <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center shrink-0">
-                  <Activity className="w-4 h-4 text-white" />
+            <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="bg-white rounded-xl px-2.5 py-1.5 shadow-sm inline-flex items-center justify-center max-w-full">
+                  <img
+                    src="/emsurg-logo.png"
+                    alt="EMSURG — Surging Ahead"
+                    className="h-9 w-auto object-contain"
+                  />
                 </div>
-                <div className="min-w-0">
-                  <div className="font-bold text-sm tracking-tight text-white truncate">EMSURG CRM</div>
-                  <div className="text-[11px] text-slate-400 truncate">Emsurg Healthcare (India)</div>
+                <div className="mt-1.5 text-[11px] font-semibold text-teal-400 tracking-wide uppercase truncate">
+                  EMSURG CRM • India
                 </div>
               </div>
               <button
@@ -345,11 +351,13 @@ export function EmsurgApp({
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 lg:hidden min-w-0">
-              <span className="w-7 h-7 rounded-lg bg-teal-600 flex items-center justify-center shrink-0 sm:hidden">
-                <Activity className="w-4 h-4 text-white" />
-              </span>
-              <span className="font-bold text-sm sm:text-base tracking-tight text-slate-900 truncate">
-                EMSURG CRM
+              <img
+                src="/emsurg-logo.png"
+                alt="EMSURG"
+                className="h-7 w-auto object-contain shrink-0"
+              />
+              <span className="font-bold text-xs tracking-wider uppercase text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded shrink-0">
+                CRM
               </span>
             </div>
             <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 min-w-0">

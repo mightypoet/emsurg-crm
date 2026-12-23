@@ -5,6 +5,9 @@ export const metadata: Metadata = {
   title: "EMSURG CRM | Emsurg Healthcare (India) Pvt. Ltd.",
   description:
     "Enterprise Surgical Sales, Invoicing, Party Ledger & Analytics CRM for Emsurg Healthcare (India) Pvt. Ltd.",
+  icons: {
+    icon: "/emsurg-logo.png",
+  },
 };
 
 export default function RootLayout({

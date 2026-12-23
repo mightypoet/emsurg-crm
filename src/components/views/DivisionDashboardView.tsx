@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Layers, Building2, Stethoscope, Package, Activity } from "lucide-react";
 import {
   computeDoctorAnalytics,
@@ -46,6 +46,14 @@ export function DivisionDashboardView({
   onChangeDivision,
   onOpenInstituteLedger,
 }: DivisionDashboardViewProps) {
+  const [showAllDoctors, setShowAllDoctors] = useState(false);
+  const [showAllInstitutes, setShowAllInstitutes] = useState(false);
+
+  useEffect(() => {
+    setShowAllDoctors(false);
+    setShowAllInstitutes(false);
+  }, [activeDivision]);
+
   const divInvoices = useMemo(
     () => invoices.filter((i) => i.division === activeDivision),
     [invoices, activeDivision]
@@ -84,8 +92,10 @@ export function DivisionDashboardView({
     };
   }, [divInvoices]);
 
-  const topDoctors = useMemo(() => computeDoctorAnalytics(divInvoices).slice(0, 10), [divInvoices]);
-  const topInstitutes = useMemo(() => computeInstituteAnalytics(divInvoices).slice(0, 10), [divInvoices]);
+  const allDoctors = useMemo(() => computeDoctorAnalytics(divInvoices), [divInvoices]);
+  const allInstitutes = useMemo(() => computeInstituteAnalytics(divInvoices), [divInvoices]);
+  const visibleDoctors = showAllDoctors ? allDoctors : allDoctors.slice(0, 10);
+  const visibleInstitutes = showAllInstitutes ? allInstitutes : allInstitutes.slice(0, 10);
   const productStats = useMemo(() => computeProductAnalytics(divInvoices), [divInvoices]);
 
   return (
@@ -223,23 +233,39 @@ export function DivisionDashboardView({
       {/* Top Doctors & Top Institutes Leaderboards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center gap-2">
-            <Stethoscope className="w-4 h-4 text-teal-600" />
-            <h2 className="text-sm font-bold text-slate-900">Top Doctors — {activeDivision}</h2>
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Stethoscope className="w-4 h-4 text-teal-600" />
+              <h2 className="text-sm font-bold text-slate-900">
+                {showAllDoctors ? "All Doctors" : "Top Doctors"} — {activeDivision}
+              </h2>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                ({visibleDoctors.length} of {allDoctors.length})
+              </span>
+            </div>
+            {allDoctors.length > 10 && (
+              <button
+                type="button"
+                onClick={() => setShowAllDoctors((v) => !v)}
+                className="min-h-[36px] sm:min-h-0 px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold text-teal-700 cursor-pointer"
+              >
+                {showAllDoctors ? "Show Top 10" : `Show All Doctors (${allDoctors.length})`}
+              </button>
+            )}
           </div>
-          <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+          <div className={`w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0 ${showAllDoctors ? "max-h-[460px] overflow-y-auto" : ""}`}>
             <table className="w-full text-xs">
-              <thead>
+              <thead className="sticky top-0 z-20 bg-white shadow-[0_1px_0_0_rgba(241,245,249,1)]">
                 <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase bg-white">
                   <th className="py-2.5 px-4 text-left whitespace-nowrap">#</th>
-                  <th className="py-2.5 px-4 text-left sticky left-0 bg-white z-10 whitespace-nowrap">Doctor</th>
+                  <th className="py-2.5 px-4 text-left sticky left-0 bg-white z-20 whitespace-nowrap">Doctor</th>
                   <th className="py-2.5 px-4 text-right whitespace-nowrap">Cases</th>
                   <th className="py-2.5 px-4 text-right whitespace-nowrap">Units</th>
                   <th className="py-2.5 px-4 text-right whitespace-nowrap">Billed (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {topDoctors.map((d, idx) => (
+                {visibleDoctors.map((d, idx) => (
                   <tr key={d.doctorId} className="hover:bg-slate-50">
                     <td className="py-2.5 px-4 font-bold text-slate-400 whitespace-nowrap">{idx + 1}</td>
                     <td className="py-2.5 px-4 sticky left-0 bg-white z-10">
@@ -259,23 +285,39 @@ export function DivisionDashboardView({
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-sky-600" />
-            <h2 className="text-sm font-bold text-slate-900">Top Institutes — {activeDivision}</h2>
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-sky-600" />
+              <h2 className="text-sm font-bold text-slate-900">
+                {showAllInstitutes ? "All Institutes" : "Top Institutes"} — {activeDivision}
+              </h2>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                ({visibleInstitutes.length} of {allInstitutes.length})
+              </span>
+            </div>
+            {allInstitutes.length > 10 && (
+              <button
+                type="button"
+                onClick={() => setShowAllInstitutes((v) => !v)}
+                className="min-h-[36px] sm:min-h-0 px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold text-sky-700 cursor-pointer"
+              >
+                {showAllInstitutes ? "Show Top 10" : `Show All Institutes (${allInstitutes.length})`}
+              </button>
+            )}
           </div>
-          <div className="w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0">
+          <div className={`w-full overflow-x-auto -mx-3 px-3 sm:mx-0 sm:px-0 ${showAllInstitutes ? "max-h-[460px] overflow-y-auto" : ""}`}>
             <table className="w-full text-xs">
-              <thead>
+              <thead className="sticky top-0 z-20 bg-white shadow-[0_1px_0_0_rgba(241,245,249,1)]">
                 <tr className="border-b border-slate-100 text-slate-500 text-[11px] uppercase bg-white">
                   <th className="py-2.5 px-4 text-left whitespace-nowrap">#</th>
-                  <th className="py-2.5 px-4 text-left sticky left-0 bg-white z-10 whitespace-nowrap">Institute / Hospital</th>
+                  <th className="py-2.5 px-4 text-left sticky left-0 bg-white z-20 whitespace-nowrap">Institute / Hospital</th>
                   <th className="py-2.5 px-4 text-right whitespace-nowrap">Units</th>
                   <th className="py-2.5 px-4 text-right whitespace-nowrap">Billed (₹)</th>
                   <th className="py-2.5 px-4 text-right whitespace-nowrap">Due (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {topInstitutes.map((inst, idx) => (
+                {visibleInstitutes.map((inst, idx) => (
                   <tr
                     key={inst.instituteId}
                     onClick={() => onOpenInstituteLedger(inst.instituteId)}

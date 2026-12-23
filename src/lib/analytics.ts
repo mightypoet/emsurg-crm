@@ -309,8 +309,7 @@ export function computeDoctorAnalytics(
         }),
       };
     })
-    .sort((a, b) => b.billed - a.billed)
-    .slice(0, 20);
+    .sort((a, b) => b.billed - a.billed);
 }
 
 export interface InstituteRankRow {

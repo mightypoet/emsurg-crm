@@ -105,6 +105,9 @@ export interface ExtractedInvoice {
   sales_rep: string;
   cr_note: number;
   paid_amount: number;
+  base_amount?: number;
+  total_amount?: number;
+  due_amount?: number;
   payment_mode: PaymentMode;
   payment_date: string | null;
   doctor_payout: number;
@@ -229,8 +232,11 @@ export function parseExcelDate(val: unknown): string {
 
 export function parseNum(val: unknown): number {
   if (typeof val === "number") return Number.isFinite(val) ? val : 0;
-  const cleaned = String(val ?? "").replace(/[₹,\s]/g, "");
+  let cleaned = String(val ?? "").replace(/(?:₹|inr|rs\.?|\/-|,|\s)/gi, "");
   if (!cleaned || cleaned === "-" || cleaned === "—") return 0;
+  if (/^\(.+\)$/.test(cleaned)) {
+    cleaned = `-${cleaned.slice(1, -1)}`;
+  }
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : 0;
 }
@@ -345,9 +351,21 @@ export function extractGroupedInvoicesFromSheet(
   let lastInstitute = "Apollo Hospital";
   let lastSalesRep = "Rahul Sen";
 
+  const recomputeTotals = (inv: ExtractedInvoice) => {
+    const base = inv.items.reduce((s, it) => s + Number(it.amount || 0), 0);
+    const total = Math.max(0, base - Number(inv.cr_note || 0));
+    const due = Math.max(0, total - Number(inv.paid_amount || 0));
+    inv.base_amount = base;
+    inv.total_amount = total;
+    inv.due_amount = due;
+  };
+
   rows.forEach((row, idx) => {
     const prodRaw = String(getCell(row, "product") ?? "").trim();
-    if (!prodRaw || /^(total|grand\s*total|sub\s*total|total\s*amount)$/i.test(prodRaw)) return;
+    if (/^(total|grand\s*total|sub\s*total|total\s*amount)$/i.test(prodRaw)) {
+      activeParent = null;
+      return;
+    }
 
     const invNoRaw = String(getCell(row, "invoice_no") ?? "").trim();
     const parsedDate = parseExcelDate(getCell(row, "invoice_date"));
@@ -395,6 +413,30 @@ export function extractGroupedInvoicesFromSheet(
         ? Math.max(0, rawTotal - parseNum(rawDueCell))
         : 0;
 
+    if (!prodRaw) {
+      if (!invNoRaw && activeParent && (lineAmount > 0 || rawCrNote > 0 || derivedPaid > 0 || rawPayout > 0)) {
+        if (lineAmount > 0) {
+          activeParent.items.push({
+            id: `${sheetName}-item-${idx}`,
+            product_name: activeParent.items[0]?.product_name || "Additional Item",
+            manufacturer: canonMfr || activeParent.items[0]?.manufacturer || "",
+            qty,
+            amount: lineAmount,
+          });
+        }
+        if (rawCrNote > 0) activeParent.cr_note += rawCrNote;
+        if (derivedPaid > 0) activeParent.paid_amount += derivedPaid;
+        if (rawPayout > 0) {
+          activeParent.doctor_payout += rawPayout;
+          if (activeParent.doctor_payout_status === "na") {
+            activeParent.doctor_payout_status = derivedPayoutStatus === "na" ? "pending" : derivedPayoutStatus;
+          }
+        }
+        recomputeTotals(activeParent);
+      }
+      return;
+    }
+
     // 1. Continuation row: blank Invoice No appends to the previous row's parent invoice
     if (!invNoRaw && activeParent) {
       activeParent.items.push({
@@ -418,6 +460,7 @@ export function extractGroupedInvoicesFromSheet(
         caseType: activeParent.case_type,
         fallback: defaultDivision,
       });
+      recomputeTotals(activeParent);
       return;
     }
 
@@ -444,6 +487,7 @@ export function extractGroupedInvoicesFromSheet(
         caseType: target.case_type,
         fallback: defaultDivision,
       });
+      recomputeTotals(target);
       activeParent = target;
       return;
     }
@@ -490,6 +534,9 @@ export function extractGroupedInvoicesFromSheet(
       payment_date: payDate || (derivedPaid > 0 ? invoiceDate : null),
       doctor_payout: rawPayout,
       doctor_payout_status: derivedPayoutStatus,
+      base_amount: lineAmount,
+      total_amount: Math.max(0, lineAmount - rawCrNote),
+      due_amount: Math.max(0, Math.max(0, lineAmount - rawCrNote) - derivedPaid),
       items: [
         {
           id: `${sheetName}-item-${idx}`,
@@ -500,6 +547,7 @@ export function extractGroupedInvoicesFromSheet(
         },
       ],
     };
+    recomputeTotals(grp);
 
     groups.push(grp);
     byInvNo.set(finalInvNo.toLowerCase(), grp);

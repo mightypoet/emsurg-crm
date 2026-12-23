@@ -57,6 +57,23 @@ const KNOWN_MANUFACTURER_ALIASES: Record<string, string> = {
   mdl: "MDL",
 };
 
+const KNOWN_CASE_TYPE_ALIASES: Record<string, string> = {
+  "acl/menicus": "ACL/MENISCUS",
+  "acl/meniiscus": "ACL/MENISCUS",
+  "acl/meniscuus": "ACL/MENISCUS",
+  "acl/meniscus": "ACL/MENISCUS",
+  meniiscus: "MENISCUS",
+  menicus: "MENISCUS",
+  meniscuus: "MENISCUS",
+  meniscus: "MENISCUS",
+  laterjet: "LATARJET",
+  latarjet: "LATARJET",
+  avalsion: "AVULSION",
+  avulsion: "AVULSION",
+  "pcl avalsion": "PCL AVULSION",
+  "pcl avulsion": "PCL AVULSION",
+};
+
 export function canonicalizeName(category: ConfigCategory, raw: string): string {
   const cleaned = raw.trim().replace(/\s+/g, " ");
   if (!cleaned) return "";
@@ -81,7 +98,25 @@ export function canonicalizeName(category: ConfigCategory, raw: string): string 
   }
 
   if (category === "case_type") {
-    const upperKeys = new Set(["acl", "pcl", "mpfl", "acj", "ta", "ankle", "regeneten", "npwt"]);
+    const slashNorm = lower.replace(/\s*\/\s*/g, "/");
+    if (KNOWN_CASE_TYPE_ALIASES[slashNorm]) return KNOWN_CASE_TYPE_ALIASES[slashNorm];
+    const upperKeys = new Set([
+      "acl",
+      "pcl",
+      "mpfl",
+      "acj",
+      "ta",
+      "ankle",
+      "regeneten",
+      "npwt",
+      "meniscus",
+      "latarjet",
+      "avulsion",
+      "bulk",
+      "capital",
+      "diagnostic",
+      "shoulder",
+    ]);
     if (upperKeys.has(lower)) return cleaned.toUpperCase();
   }
 
@@ -306,6 +341,20 @@ export function resolveNameWithConfig(
   const cleaned = rawName.trim().replace(/\s+/g, " ");
   if (!cleaned) return { value: "", matched: false, autoNormalized: false };
 
+  // Prefer explicit deterministic typo/alias canonicalization before stale config matches
+  const canon = canonicalizeName(category, cleaned);
+  if (canon && canon.toLowerCase() !== cleaned.toLowerCase()) {
+    const canonExact = resolver.exactMap[category].get(canon.toLowerCase());
+    if (canonExact) {
+      return { value: canonExact, matched: true, autoNormalized: canonExact !== rawName.trim() };
+    }
+    const canonStripped = resolver.strippedMap[category].get(stripKey(canon));
+    if (canonStripped) {
+      return { value: canonStripped, matched: true, autoNormalized: canonStripped !== rawName.trim() };
+    }
+    return { value: canon, matched: false, autoNormalized: true };
+  }
+
   const exact = resolver.exactMap[category].get(cleaned.toLowerCase());
   if (exact) {
     return { value: exact, matched: true, autoNormalized: exact !== rawName.trim() };
@@ -319,8 +368,6 @@ export function resolveNameWithConfig(
     }
   }
 
-  // Fallback to deterministic canonicalizer
-  const canon = canonicalizeName(category, cleaned);
   const canonStripped = resolver.strippedMap[category].get(stripKey(canon));
   if (canonStripped) {
     return {

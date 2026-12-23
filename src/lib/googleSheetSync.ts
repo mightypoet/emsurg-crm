@@ -30,8 +30,11 @@ export interface ParsedSheetInvoice {
   doctor_name: string;
   case_type: string;
   sales_rep: string;
+  base_amount: number;
   cr_note: number;
+  total_amount: number;
   paid_amount: number;
+  due_amount: number;
   payment_mode: PaymentMode;
   payment_date: string | null;
   pay_invoice_ref: string;
@@ -48,6 +51,15 @@ function cleanOptionalCell(val: unknown): string {
     return "";
   }
   return t;
+}
+
+function recomputeInvoiceTotals(inv: ParsedSheetInvoice): void {
+  const base = inv.items.reduce((s, it) => s + Number(it.amount || 0), 0);
+  const total = Math.max(0, base - Number(inv.cr_note || 0));
+  const due = Math.max(0, total - Number(inv.paid_amount || 0));
+  inv.base_amount = base;
+  inv.total_amount = total;
+  inv.due_amount = due;
 }
 
 /**
@@ -84,22 +96,34 @@ export function parseSheetDateCell(val: unknown): string {
   return parseExcelDate(val);
 }
 
-function isHeaderOrSummaryRow(row: unknown[]): boolean {
+function isHeaderRow(row: unknown[]): boolean {
   const c0 = String(row[0] ?? "").trim().toLowerCase();
   const c1 = String(row[1] ?? "").trim().toLowerCase();
   const c2 = String(row[2] ?? "").trim().toLowerCase();
   const c3 = String(row[3] ?? "").trim().toLowerCase();
   const c4 = String(row[4] ?? "").trim().toLowerCase();
 
-  if ((c1 === "product" || c1 === "product name") && (c4.includes("invoice") || c3 === "qty" || c2.includes("institute"))) {
+  if (
+    (c1 === "product" || c1 === "product name") &&
+    (c4.includes("invoice") || c3 === "qty" || c2.includes("institute"))
+  ) {
     return true;
   }
   if ((c0 === "date" || c0 === "invoice date") && c1.includes("product")) {
     return true;
   }
-  if (!c1 || /^(total|grand\s*total|sub\s*total|total\s*amount)$/i.test(c1)) {
-    return true;
-  }
+  return false;
+}
+
+function isSummaryFooterRow(row: unknown[]): boolean {
+  const c0 = String(row[0] ?? "").trim().toLowerCase();
+  const c1 = String(row[1] ?? "").trim().toLowerCase();
+  const c2 = String(row[2] ?? "").trim().toLowerCase();
+  const c4 = String(row[4] ?? "").trim();
+
+  if (c4) return false;
+  if (/^(total|grand\s*total|sub\s*total|total\s*amount)$/i.test(c1)) return true;
+  if (!c1 && (/^(total|grand\s*total)$/i.test(c0) || /^(total|grand\s*total)$/i.test(c2))) return true;
   return false;
 }
 
@@ -123,7 +147,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
 
   for (const row of rows) {
     if (!Array.isArray(row) || row.every((c) => String(c ?? "").trim() === "")) continue;
-    if (isHeaderOrSummaryRow(row)) {
+    if (isHeaderRow(row) || isSummaryFooterRow(row)) {
       activeParent = null;
       continue;
     }
@@ -154,7 +178,6 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
       continue;
     }
 
-    const canonProduct = canonicalizeName("product", prodRaw);
     const canonMfr = mfrRaw ? canonicalizeName("manufacturer", mfrRaw) : "";
     const qty = Math.max(1, qtyRaw || 1);
     const lineAmount = rawAmount > 0 ? rawAmount : rawTotal > 0 ? rawTotal + rawCrNote : 0;
@@ -172,7 +195,44 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         ? "pending"
         : "na";
 
-    // 1. Continuation row (blank Invoice No) attaches to previous parent invoice
+    // Handle blank Product rows: if it's a continuation row with financial data, merge into activeParent
+    if (!prodRaw) {
+      if (!invNoRaw && activeParent && (lineAmount > 0 || rawCrNote > 0 || derivedPaid > 0 || rawPayout > 0)) {
+        if (lineAmount > 0) {
+          activeParent.items.push({
+            product_name: activeParent.items[0]?.product_name || "Additional Item",
+            manufacturer: canonMfr || activeParent.items[0]?.manufacturer || "",
+            qty,
+            amount: lineAmount,
+          });
+        }
+        if (rawCrNote > 0) activeParent.cr_note += rawCrNote;
+        if (derivedPaid > 0) activeParent.paid_amount += derivedPaid;
+        if (rawPayout > 0) {
+          activeParent.doctor_payout += rawPayout;
+          if (payoutStatusFromRow === "paid") {
+            activeParent.doctor_payout_status = "paid";
+          } else if (activeParent.doctor_payout_status === "na") {
+            activeParent.doctor_payout_status = "pending";
+          }
+        }
+        if (payModeRaw && activeParent.payment_mode === "Credit") {
+          activeParent.payment_mode = normalizePaymentMode(payModeRaw);
+        }
+        if (payDate && !activeParent.payment_date) {
+          activeParent.payment_date = payDate;
+        }
+        if (payInvRef && !activeParent.pay_invoice_ref) {
+          activeParent.pay_invoice_ref = payInvRef;
+        }
+        recomputeInvoiceTotals(activeParent);
+      }
+      continue;
+    }
+
+    const canonProduct = canonicalizeName("product", prodRaw);
+
+    // 1. Continuation row (blank Invoice No) attaches to previous parent invoice & ADDS all amounts
     if (!invNoRaw && activeParent) {
       activeParent.items.push({
         product_name: canonProduct,
@@ -203,6 +263,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         caseType: activeParent.case_type,
         fallback: "Arthroscopy",
       });
+      recomputeInvoiceTotals(activeParent);
       continue;
     }
 
@@ -238,6 +299,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         caseType: target.case_type,
         fallback: "Arthroscopy",
       });
+      recomputeInvoiceTotals(target);
       activeParent = target;
       continue;
     }
@@ -273,8 +335,11 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
       doctor_name: doctorName,
       case_type: caseType,
       sales_rep: salesRep,
+      base_amount: lineAmount,
       cr_note: rawCrNote,
+      total_amount: Math.max(0, lineAmount - rawCrNote),
       paid_amount: derivedPaid,
+      due_amount: Math.max(0, Math.max(0, lineAmount - rawCrNote) - derivedPaid),
       payment_mode: normalizePaymentMode(payModeRaw),
       payment_date: payDate || (derivedPaid > 0 ? invoiceDate : null),
       pay_invoice_ref: payInvRef,
@@ -289,6 +354,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         },
       ],
     };
+    recomputeInvoiceTotals(grp);
 
     groups.push(grp);
     byInvNo.set(finalInvNo.toLowerCase(), grp);
@@ -301,20 +367,8 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
 interface ExistingInvoiceSnapshot {
   id: string;
   invoice_no: string;
-  institute_name: string;
-  cr_note: number | string;
-  paid_amount: number | string;
-  payment_mode: PaymentMode;
-  payment_date: string | null;
-  doctor_payout: number | string | null;
   doctor_payout_status: DoctorPayoutStatus | null;
 }
-
-const NON_RECONCILED_PAYMENT_NOTES = new Set([
-  "imported from daily raw sheet",
-  "updated from daily raw sheet import",
-  "synced from google sheet",
-]);
 
 export async function syncGoogleSheetToCrm(
   monthTab: string,
@@ -325,14 +379,10 @@ export async function syncGoogleSheetToCrm(
     return { syncedInvoices: 0, syncedItems: 0 };
   }
 
-  // Load config items, aliases, Tally ledgers, and existing invoices in parallel
-  const [cfgRes, aliasList, tallyRes, existingInvRows] = await Promise.all([
+  // Load config items, aliases, and existing invoices in parallel (tally_debtor_ledgers untouched)
+  const [cfgRes, aliasList, existingInvRows] = await Promise.all([
     supabase.from("config_items").select("category, name, normalized_name, is_archived").range(0, 4999),
     listConfigAliases(),
-    supabase
-      .from("tally_debtor_ledgers")
-      .select("crm_institute_name, opening_balance, debit_billed, credit_collected, closing_balance")
-      .range(0, 4999),
     (async () => {
       const all: ExistingInvoiceSnapshot[] = [];
       let from = 0;
@@ -340,9 +390,7 @@ export async function syncGoogleSheetToCrm(
       while (true) {
         const { data, error } = await supabase
           .from("invoices")
-          .select(
-            "id, invoice_no, institute_name, cr_note, paid_amount, payment_mode, payment_date, doctor_payout, doctor_payout_status"
-          )
+          .select("id, invoice_no, doctor_payout_status")
           .range(from, from + step - 1);
         if (error) throw new Error(error.message);
         const page = (data ?? []) as ExistingInvoiceSnapshot[];
@@ -355,22 +403,6 @@ export async function syncGoogleSheetToCrm(
   ]);
 
   if (cfgRes.error) throw new Error(cfgRes.error.message);
-  if (tallyRes.error) throw new Error(tallyRes.error.message);
-
-  // Institutes that have been mapped & reconciled with Tally ledgers
-  const tallyReconciledInstitutes = new Set<string>();
-  for (const t of tallyRes.data ?? []) {
-    const crmName = String(t.crm_institute_name ?? "").trim().toLowerCase();
-    if (!crmName) continue;
-    const hasActivity =
-      Number(t.opening_balance || 0) !== 0 ||
-      Number(t.debit_billed || 0) !== 0 ||
-      Number(t.credit_collected || 0) !== 0 ||
-      Number(t.closing_balance || 0) !== 0;
-    if (hasActivity) {
-      tallyReconciledInstitutes.add(crmName);
-    }
-  }
 
   // Config & spelling alias resolution
   const resolver = buildConfigResolver(
@@ -443,7 +475,7 @@ export async function syncGoogleSheetToCrm(
       fallback: inv.division || "Arthroscopy",
     });
 
-    return {
+    const nextInv: ParsedSheetInvoice = {
       ...inv,
       institute_name: instituteName,
       doctor_name: doctorName,
@@ -452,6 +484,8 @@ export async function syncGoogleSheetToCrm(
       division,
       items,
     };
+    recomputeInvoiceTotals(nextInv);
+    return nextInv;
   });
 
   if (newConfigBatch.length > 0) {
@@ -461,32 +495,6 @@ export async function syncGoogleSheetToCrm(
   const existingByInvNo = new Map<string, ExistingInvoiceSnapshot>();
   for (const inv of existingInvRows) {
     existingByInvNo.set(String(inv.invoice_no).trim().toLowerCase(), inv);
-  }
-
-  // Fetch existing payments for matched existing invoices to identify manual/Tally-reconciled records
-  const matchedExistingIds = normalizedInvoices
-    .map((inv) => existingByInvNo.get(inv.invoice_no.trim().toLowerCase())?.id)
-    .filter((id): id is string => Boolean(id));
-
-  const manualPaymentInvoiceIds = new Set<string>();
-  for (let i = 0; i < matchedExistingIds.length; i += 150) {
-    const slice = matchedExistingIds.slice(i, i + 150);
-    const { data: payRows, error: payErr } = await supabase
-      .from("invoice_payments")
-      .select("invoice_id, notes")
-      .in("invoice_id", slice)
-      .range(0, 4999);
-    if (payErr) throw new Error(payErr.message);
-
-    for (const p of payRows ?? []) {
-      const noteNorm = String(p.notes ?? "").trim().toLowerCase();
-      const isSheetAutoNote =
-        NON_RECONCILED_PAYMENT_NOTES.has(noteNorm) ||
-        noteNorm.startsWith("synced from google sheet");
-      if (!isSheetAutoNote) {
-        manualPaymentInvoiceIds.add(p.invoice_id);
-      }
-    }
   }
 
   interface UpsertRow {
@@ -513,48 +521,29 @@ export async function syncGoogleSheetToCrm(
   const itemsByInvNo = new Map<string, ParsedSheetItem[]>();
   const paymentMetaByInvNo = new Map<
     string,
-    { paid_amount: number; payment_date: string; payment_mode: PaymentMode; ref: string; preservePayments: boolean }
+    { paid_amount: number; payment_date: string; payment_mode: PaymentMode; ref: string }
   >();
 
   for (const inv of normalizedInvoices) {
     const invKey = inv.invoice_no.trim().toLowerCase();
     const { financialMonth } = deriveFinancialMonth(inv.invoice_date);
     const baseAmount = inv.items.reduce((s, it) => s + Number(it.amount || 0), 0);
-
-    let crNote = Math.max(0, Number(inv.cr_note || 0));
-    let netTotal = Math.max(0, baseAmount - crNote);
-    let paidAmount = Math.min(netTotal, Math.max(0, Number(inv.paid_amount || 0)));
-    let paymentMode: PaymentMode = inv.payment_mode;
-    let paymentDate: string | null = paidAmount > 0 ? inv.payment_date || inv.invoice_date : inv.payment_date || null;
-    let doctorPayout = Math.max(0, Number(inv.doctor_payout || 0));
-    let doctorPayoutStatus: DoctorPayoutStatus = inv.doctor_payout_status;
+    const crNote = Math.max(0, Number(inv.cr_note || 0));
+    const totalAmount = Math.max(0, baseAmount - crNote);
+    const paidAmount = Math.min(totalAmount, Math.max(0, Number(inv.paid_amount || 0)));
+    const paymentMode: PaymentMode = inv.payment_mode;
+    const paymentDate: string | null = paidAmount > 0 ? inv.payment_date || inv.invoice_date : inv.payment_date || null;
+    const doctorPayout = Math.max(0, Number(inv.doctor_payout || 0));
 
     const existing = existingByInvNo.get(invKey);
-    let preserveReconciledFinancials = false;
+    const doctorPayoutStatus: DoctorPayoutStatus =
+      inv.doctor_payout_status === "paid" || (doctorPayout > 0 && existing?.doctor_payout_status === "paid")
+        ? "paid"
+        : doctorPayout > 0
+        ? "pending"
+        : "na";
 
     if (existing) {
-      const existingInstLower = String(existing.institute_name || "").trim().toLowerCase();
-      const existingPaid = Number(existing.paid_amount || 0);
-      const existingCr = Number(existing.cr_note || 0);
-      const hasManualPayment = manualPaymentInvoiceIds.has(existing.id);
-      const hasTallyLedger = tallyReconciledInstitutes.has(existingInstLower);
-
-      if (hasManualPayment || (hasTallyLedger && (existingPaid > 0 || existingCr > 0))) {
-        preserveReconciledFinancials = true;
-        crNote = Math.max(0, existingCr);
-        netTotal = Math.max(0, baseAmount - crNote);
-        paidAmount = Math.min(netTotal, Math.max(0, existingPaid));
-        paymentMode = existing.payment_mode || paymentMode;
-        paymentDate = existing.payment_date ?? paymentDate;
-      }
-
-      if (existing.doctor_payout_status === "paid") {
-        doctorPayoutStatus = "paid";
-        if (doctorPayout === 0 && Number(existing.doctor_payout || 0) > 0) {
-          doctorPayout = Number(existing.doctor_payout || 0);
-        }
-      }
-
       updateRows.push({
         id: existing.id,
         invoice_no: existing.invoice_no,
@@ -599,7 +588,6 @@ export async function syncGoogleSheetToCrm(
       payment_date: paymentDate || inv.invoice_date,
       payment_mode: paymentMode,
       ref: inv.pay_invoice_ref,
-      preservePayments: preserveReconciledFinancials,
     });
   }
 
@@ -618,7 +606,7 @@ export async function syncGoogleSheetToCrm(
     }
   }
 
-  // Bulk upsert existing invoices in chunks of 200
+  // Bulk upsert existing invoices in chunks of 200 (always updating paid_amount, cr_note, mode, doctor_payout)
   for (let i = 0; i < updateRows.length; i += 200) {
     const slice = updateRows.slice(i, i + 200);
     const { data, error } = await supabase
@@ -631,25 +619,19 @@ export async function syncGoogleSheetToCrm(
     }
   }
 
-  // Replace invoice_items for all updated invoices, and refresh non-reconciled invoice_payments
-  const updateIdsToReplaceItems = updateRows.map((u) => u.id);
-  const updateIdsToReplacePayments = updateRows
-    .filter((u) => !paymentMetaByInvNo.get(u.invoice_no.trim().toLowerCase())?.preservePayments)
-    .map((u) => u.id);
-
-  for (let i = 0; i < updateIdsToReplaceItems.length; i += 150) {
-    const slice = updateIdsToReplaceItems.slice(i, i + 150);
-    const { error } = await supabase.from("invoice_items").delete().in("invoice_id", slice);
-    if (error) throw new Error(`Failed clearing old invoice_items: ${error.message}`);
+  // Replace invoice_items and invoice_payments for all updated invoices
+  const updateIds = updateRows.map((u) => u.id);
+  for (let i = 0; i < updateIds.length; i += 150) {
+    const slice = updateIds.slice(i, i + 150);
+    const [delItemsRes, delPayRes] = await Promise.all([
+      supabase.from("invoice_items").delete().in("invoice_id", slice),
+      supabase.from("invoice_payments").delete().in("invoice_id", slice),
+    ]);
+    if (delItemsRes.error) throw new Error(`Failed clearing old invoice_items: ${delItemsRes.error.message}`);
+    if (delPayRes.error) throw new Error(`Failed clearing old invoice_payments: ${delPayRes.error.message}`);
   }
 
-  for (let i = 0; i < updateIdsToReplacePayments.length; i += 150) {
-    const slice = updateIdsToReplacePayments.slice(i, i + 150);
-    const { error } = await supabase.from("invoice_payments").delete().in("invoice_id", slice);
-    if (error) throw new Error(`Failed clearing old invoice_payments: ${error.message}`);
-  }
-
-  // Bulk insert all new invoice_items & unreconciled invoice_payments
+  // Bulk insert all new invoice_items & invoice_payments
   const itemPayloads: {
     invoice_id: string;
     product_name: string;
@@ -679,7 +661,7 @@ export async function syncGoogleSheetToCrm(
     }
 
     const payMeta = paymentMetaByInvNo.get(invKey);
-    if (payMeta && !payMeta.preservePayments && payMeta.paid_amount > 0) {
+    if (payMeta && payMeta.paid_amount > 0) {
       paymentPayloads.push({
         invoice_id: invoiceId,
         payment_date: payMeta.payment_date,

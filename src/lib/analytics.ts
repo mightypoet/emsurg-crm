@@ -16,6 +16,8 @@ export interface ExecutiveSummary {
   due: number;
   baseAmount: number;
   crNote: number;
+  creditAdjustmentTotal: number;
+  openBalanceCount: number;
   doctorPayout: number;
   doctorPayoutPaid: number;
   doctorPayoutPending: number;
@@ -63,24 +65,32 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
     divMap.set(d, { billed: 0, collected: 0, due: 0, doctorPayout: 0, invoiceCount: 0, unitsSold: 0 });
   }
 
-  let billed = 0;
-  let collected = 0;
-  let due = 0;
   let baseAmount = 0;
   let crNote = 0;
+  let collected = 0;
+  let creditAdjustmentTotal = 0;
+  let openBalanceCount = 0;
   let doctorPayout = 0;
   let doctorPayoutPaid = 0;
   let doctorPayoutPending = 0;
   let unitsSold = 0;
 
+  const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+
   for (const inv of invoices) {
     const qty = inv.items.reduce((s, it) => s + Number(it.qty || 0), 0);
     const payout = Number(inv.doctor_payout || 0);
-    billed += inv.net_total;
-    collected += inv.paid_amount;
-    due += inv.pending_due;
-    baseAmount += inv.base_amount;
-    crNote += inv.cr_note;
+    const invBase = Number(inv.base_amount || 0);
+    const invCr = Number(inv.cr_note || 0);
+    const invBilled = round2(invBase - invCr);
+    const invPaid = Number(inv.paid_amount || 0);
+    const invDue = round2(invBilled - invPaid);
+
+    baseAmount += invBase;
+    crNote += invCr;
+    collected += invPaid;
+    if (invDue > 0.5) openBalanceCount += 1;
+    if (invDue < -0.5) creditAdjustmentTotal += invDue;
     doctorPayout += payout;
     if (payout > 0) {
       if (inv.doctor_payout_status === "paid") doctorPayoutPaid += payout;
@@ -92,20 +102,18 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
     if (mEntry) {
       mEntry.invoiceCount += 1;
       mEntry.unitsSold += qty;
-      mEntry.baseAmount += inv.base_amount;
-      mEntry.crNote += inv.cr_note;
-      mEntry.billed += inv.net_total;
-      mEntry.collected += inv.paid_amount;
-      mEntry.due += inv.pending_due;
+      mEntry.baseAmount += invBase;
+      mEntry.crNote += invCr;
+      mEntry.collected += invPaid;
       mEntry.doctorPayout += payout;
     }
 
     const dEntry = divMap.get(inv.division);
     if (dEntry) {
       dEntry.invoiceCount += 1;
-      dEntry.billed += inv.net_total;
-      dEntry.collected += inv.paid_amount;
-      dEntry.due += inv.pending_due;
+      dEntry.billed += invBilled;
+      dEntry.collected += invPaid;
+      dEntry.due += invDue;
       dEntry.doctorPayout += payout;
     }
     for (const it of inv.items) {
@@ -117,18 +125,43 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
     }
   }
 
-  const monthly = Array.from(byMonth.values()).map((m) => ({
-    ...m,
-    efficiency: m.billed > 0 ? (m.collected / m.billed) * 100 : 0,
-  }));
+  baseAmount = round2(baseAmount);
+  crNote = round2(crNote);
+  const billed = round2(baseAmount - crNote);
+  collected = round2(collected);
+  const due = round2(billed - collected);
+  creditAdjustmentTotal = round2(creditAdjustmentTotal);
+
+  const monthly = Array.from(byMonth.values()).map((m) => {
+    const mBase = round2(m.baseAmount);
+    const mCr = round2(m.crNote);
+    const mBilled = round2(mBase - mCr);
+    const mCollected = round2(m.collected);
+    const mDue = round2(mBilled - mCollected);
+    return {
+      ...m,
+      baseAmount: mBase,
+      crNote: mCr,
+      billed: mBilled,
+      collected: mCollected,
+      due: mDue,
+      efficiency: mBilled > 0 ? (mCollected / mBilled) * 100 : 0,
+    };
+  });
 
   const divisions = DIVISIONS.map((d) => {
     const entry = divMap.get(d)!;
+    const dBilled = round2(entry.billed);
+    const dCollected = round2(entry.collected);
+    const dDue = round2(dBilled - dCollected);
     return {
       division: d,
       ...entry,
-      efficiency: entry.billed > 0 ? (entry.collected / entry.billed) * 100 : 0,
-      sharePercent: billed > 0 ? (entry.billed / billed) * 100 : 0,
+      billed: dBilled,
+      collected: dCollected,
+      due: dDue,
+      efficiency: dBilled > 0 ? (dCollected / dBilled) * 100 : 0,
+      sharePercent: billed > 0 ? (dBilled / billed) * 100 : 0,
     };
   });
 
@@ -138,6 +171,8 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
     due,
     baseAmount,
     crNote,
+    creditAdjustmentTotal,
+    openBalanceCount,
     doctorPayout,
     doctorPayoutPaid,
     doctorPayoutPending,

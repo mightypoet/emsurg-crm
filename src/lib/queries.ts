@@ -1,4 +1,4 @@
-import { deriveFinancialMonth } from "./format";
+import { deriveFinancialMonth, FY_MONTHS } from "./format";
 import {
   buildConfigResolver,
   canonicalizeName,
@@ -95,13 +95,27 @@ function mapConfigRow(row: DbConfigRow, metaMap: Map<string, string>): ConfigIte
   };
 }
 
+function monthKeyFromFinancialMonth(finMonth?: string | null): string | null {
+  const clean = String(finMonth || "").trim().toLowerCase();
+  if (!clean) return null;
+  const hit = FY_MONTHS.find((m) => m.financialMonth.toLowerCase() === clean);
+  return hit ? hit.monthKey : null;
+}
+
 function mapInvoiceRow(
   row: DbInvoiceRow,
   items: InvoiceItemRecord[],
   payments: InvoicePaymentRecord[]
 ): InvoiceRecord {
-  const { monthKey, financialMonth } = deriveFinancialMonth(row.invoice_date);
+  const { monthKey: dateMonthKey, financialMonth } = deriveFinancialMonth(row.invoice_date);
+  const monthKey = monthKeyFromFinancialMonth(row.financial_month) || dateMonthKey;
   const totalQty = items.reduce((s, it) => s + Number(it.qty || 0), 0);
+  const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+  const baseAmt = round2(Number(row.base_amount || 0));
+  const crAmt = round2(Number(row.cr_note || 0));
+  const paidAmt = round2(Number(row.paid_amount || 0));
+  const netTotal = round2(baseAmt - crAmt);
+  const pendingDue = round2(netTotal - paidAmt);
   return {
     id: row.id,
     invoice_no: row.invoice_no,
@@ -119,11 +133,11 @@ function mapInvoiceRow(
     sales_rep_id: row.sales_rep,
     sales_rep: row.sales_rep,
     sales_rep_name: row.sales_rep,
-    base_amount: Number(row.base_amount || 0),
-    cr_note: Number(row.cr_note || 0),
-    net_total: Number(row.net_total || 0),
-    paid_amount: Number(row.paid_amount || 0),
-    pending_due: Number(row.pending_due || 0),
+    base_amount: baseAmt,
+    cr_note: crAmt,
+    net_total: netTotal,
+    paid_amount: paidAmt,
+    pending_due: pendingDue,
     payment_mode: row.payment_mode,
     payment_date: row.payment_date,
     doctor_payout: Number(row.doctor_payout || 0),
@@ -498,11 +512,12 @@ export async function createInvoice(input: InvoiceInput): Promise<InvoiceRecord>
   }
 
   const { financialMonth } = deriveFinancialMonth(input.invoice_date);
-  const baseAmount = input.items.reduce((sum, it) => sum + Number(it.amount || 0), 0);
-  const crNote = Math.max(0, Number(input.cr_note || 0));
-  const netTotal = Math.max(0, baseAmount - crNote);
-  const paidAmount = Math.min(netTotal, Math.max(0, Number(input.paid_amount || 0)));
-  const pendingDue = Math.max(0, netTotal - paidAmount);
+  const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+  const baseAmount = round2(input.items.reduce((sum, it) => sum + Number(it.amount || 0), 0));
+  const crNote = round2(Number(input.cr_note || 0));
+  const netTotal = round2(baseAmount - crNote);
+  const paidAmount = round2(Number(input.paid_amount || 0));
+  const pendingDue = round2(netTotal - paidAmount);
   const doctorPayout = Math.max(0, Number(input.doctor_payout || 0));
   const doctorPayoutStatus: DoctorPayoutStatus =
     input.doctor_payout_status || (doctorPayout > 0 ? "pending" : "na");
@@ -583,10 +598,10 @@ export async function updateInvoice(id: string, input: InvoiceInput): Promise<In
   if (dup) throw new Error(`Invoice No "${cleanInvNo}" already exists`);
 
   const { financialMonth } = deriveFinancialMonth(input.invoice_date);
-  const baseAmount = input.items.reduce((sum, it) => sum + Number(it.amount || 0), 0);
-  const crNote = Math.max(0, Number(input.cr_note || 0));
-  const netTotal = Math.max(0, baseAmount - crNote);
-  const paidAmount = Math.min(netTotal, Math.max(0, Number(input.paid_amount || 0)));
+  const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+  const baseAmount = round2(input.items.reduce((sum, it) => sum + Number(it.amount || 0), 0));
+  const crNote = round2(Number(input.cr_note || 0));
+  const paidAmount = round2(Number(input.paid_amount || 0));
   const doctorPayout = Math.max(0, Number(input.doctor_payout ?? existing.doctor_payout ?? 0));
   const doctorPayoutStatus: DoctorPayoutStatus =
     input.doctor_payout_status || (doctorPayout > 0 ? existing.doctor_payout_status || "pending" : "na");
@@ -684,9 +699,9 @@ export async function recordInvoicePayment(
   }
 
   const newCrNote = existing.cr_note + crAdj;
-  const newNetTotal = Math.max(0, existing.base_amount - newCrNote);
-  const newPaid = Math.min(newNetTotal, existing.paid_amount + payAmt);
-  const newDue = Math.max(0, newNetTotal - newPaid);
+  const newNetTotal = existing.base_amount - newCrNote;
+  const newPaid = existing.paid_amount + payAmt;
+  const newDue = newNetTotal - newPaid;
 
   if (payAmt > 0) {
     const noteParts = [
@@ -1090,10 +1105,10 @@ export async function importGroupedInvoices(
 
   for (const grp of normalizedGroups) {
     const { financialMonth } = deriveFinancialMonth(grp.invoice_date);
-    const baseAmount = grp.items.reduce((s, it) => s + Number(it.amount || 0), 0);
-    const crNote = Math.max(0, Number(grp.cr_note || 0));
-    const netTotal = Math.max(0, baseAmount - crNote);
-    const paidAmount = Math.min(netTotal, Math.max(0, Number(grp.paid_amount || 0)));
+    const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+    const baseAmount = round2(grp.items.reduce((s, it) => s + Number(it.amount || 0), 0));
+    const crNote = round2(Number(grp.cr_note || 0));
+    const paidAmount = round2(Number(grp.paid_amount || 0));
     const paymentDate = paidAmount > 0 ? grp.payment_date || grp.invoice_date : grp.payment_date || null;
     const doctorPayout = Math.max(0, Number(grp.doctor_payout || 0));
     const doctorPayoutStatus: DoctorPayoutStatus =

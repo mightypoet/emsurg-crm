@@ -388,8 +388,15 @@ export function SalesRegisterView({
                           </div>
                         </td>
                         <td className="py-3 px-3 align-top text-right tabular-nums whitespace-nowrap">
-                          {inv.pending_due > 0 ? (
+                          {inv.pending_due > 0.5 ? (
                             <span className="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold">
+                              {formatINR(inv.pending_due)}
+                            </span>
+                          ) : inv.pending_due < -0.5 ? (
+                            <span
+                              title="Credit / Overpayment Adjustment"
+                              className="inline-flex px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 font-bold"
+                            >
                               {formatINR(inv.pending_due)}
                             </span>
                           ) : (
@@ -400,7 +407,7 @@ export function SalesRegisterView({
                         </td>
                         <td className="py-3 px-3 align-top text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
-                            {inv.pending_due > 0 && (
+                            {inv.pending_due > 0.5 && (
                               <button
                                 type="button"
                                 onClick={() => onOpenPayment(inv)}

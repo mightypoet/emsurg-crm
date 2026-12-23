@@ -399,6 +399,7 @@ export function EmsurgApp({
           {page === "executive" && (
             <ExecutiveDashboardView
               invoices={invoices}
+              tallyLedgers={tallyLedgers}
               onNewInvoice={openNewInvoice}
               onUploadRawSheet={() => navigateToPage("import")}
               onSeedSampleData={handleSeedSampleData}

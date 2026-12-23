@@ -13,6 +13,7 @@ import { listConfigAliases } from "./queries";
 import {
   defaultDateFromSheetName,
   formatScopedInvoiceNo,
+  isMonthlySheetName,
   parseExcelDate,
   parseNum,
 } from "./rawSheetExtractor";
@@ -48,6 +49,20 @@ export interface ParsedSheetInvoice {
   items: ParsedSheetItem[];
 }
 
+function round2(val: number): number {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function deriveSheetFinancialMonth(monthTab: string, invoiceDate: string): string {
+  const cleanTab = String(monthTab ?? "").trim();
+  if (cleanTab && isMonthlySheetName(cleanTab)) {
+    return deriveFinancialMonth(defaultDateFromSheetName(cleanTab)).financialMonth;
+  }
+  return deriveFinancialMonth(invoiceDate).financialMonth;
+}
+
 function cleanOptionalCell(val: unknown): string {
   const t = String(val ?? "").trim();
   if (!t) return "";
@@ -59,11 +74,15 @@ function cleanOptionalCell(val: unknown): string {
 }
 
 function recomputeInvoiceTotals(inv: ParsedSheetInvoice): void {
-  const base = inv.items.reduce((s, it) => s + Number(it.amount || 0), 0);
-  const total = Math.max(0, base - Number(inv.cr_note || 0));
-  const due = Math.max(0, total - Number(inv.paid_amount || 0));
+  const base = round2(inv.items.reduce((s, it) => s + Number(it.amount || 0), 0));
+  const cr = round2(inv.cr_note);
+  const total = round2(base - cr);
+  const paid = round2(inv.paid_amount);
+  const due = round2(total - paid);
   inv.base_amount = base;
+  inv.cr_note = cr;
   inv.total_amount = total;
+  inv.paid_amount = paid;
   inv.due_amount = due;
 }
 
@@ -164,15 +183,17 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
     const instRaw = String(row[2] ?? "").trim();
     const qtyRaw = parseNum(row[3]);
     const rawAmount = parseNum(row[5]);
-    const rawCrNote = Math.max(0, parseNum(row[6]));
+    const rawCrNote = round2(parseNum(row[6]));
     const rawTotal = parseNum(row[7]);
-    const rawPaid = Math.max(0, parseNum(row[8]));
+    const hasTotalCell = row[7] !== "" && row[7] !== null && row[7] !== undefined;
+    const rawPaid = round2(parseNum(row[8]));
+    const hasPaidCell = row[8] !== "" && row[8] !== null && row[8] !== undefined;
     const rawDueCell = row[9];
     const hasDueCell = rawDueCell !== "" && rawDueCell !== null && rawDueCell !== undefined;
     const payModeRaw = String(row[10] ?? "").trim();
     const mfrRaw = cleanOptionalCell(row[11]);
     const docRaw = cleanOptionalCell(row[12]);
-    const rawPayout = Math.max(0, parseNum(row[13]));
+    const rawPayout = Math.max(0, round2(parseNum(row[13])));
     const payoutNameRaw = String(row[14] ?? "").trim();
     const caseRaw = cleanOptionalCell(row[15]);
     const payDate = parseSheetDateCell(row[16]);
@@ -186,13 +207,12 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
 
     const canonMfr = mfrRaw ? canonicalizeName("manufacturer", mfrRaw) : "";
     const qty = Math.max(1, qtyRaw || 1);
-    const lineAmount = rawAmount > 0 ? rawAmount : rawTotal > 0 ? rawTotal + rawCrNote : 0;
-    const derivedPaid =
-      rawPaid > 0
-        ? rawPaid
-        : rawTotal > 0 && hasDueCell
-        ? Math.max(0, rawTotal - parseNum(rawDueCell))
-        : 0;
+    const lineAmount = round2(rawAmount !== 0 ? rawAmount : rawTotal !== 0 ? rawTotal + rawCrNote : 0);
+    const derivedPaid = hasPaidCell
+      ? rawPaid
+      : hasDueCell && (hasTotalCell || rawAmount !== 0)
+      ? round2((hasTotalCell ? rawTotal : round2(rawAmount - rawCrNote)) - parseNum(rawDueCell))
+      : 0;
 
     const payoutStatusFromRow: DoctorPayoutStatus =
       payoutNameRaw.toLowerCase() === "paid"
@@ -212,10 +232,10 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
             amount: lineAmount,
           });
         }
-        if (rawCrNote > 0) activeParent.cr_note += rawCrNote;
-        if (derivedPaid > 0) activeParent.paid_amount += derivedPaid;
+        if (rawCrNote !== 0) activeParent.cr_note = round2(activeParent.cr_note + rawCrNote);
+        if (derivedPaid !== 0) activeParent.paid_amount = round2(activeParent.paid_amount + derivedPaid);
         if (rawPayout > 0) {
-          activeParent.doctor_payout += rawPayout;
+          activeParent.doctor_payout = round2(activeParent.doctor_payout + rawPayout);
           if (payoutStatusFromRow === "paid") {
             activeParent.doctor_payout_status = "paid";
           } else if (activeParent.doctor_payout_status === "na") {
@@ -246,8 +266,8 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         qty,
         amount: lineAmount,
       });
-      if (rawCrNote > 0) activeParent.cr_note += rawCrNote;
-      if (derivedPaid > 0) activeParent.paid_amount += derivedPaid;
+      if (rawCrNote !== 0) activeParent.cr_note = round2(activeParent.cr_note + rawCrNote);
+      if (derivedPaid !== 0) activeParent.paid_amount = round2(activeParent.paid_amount + derivedPaid);
       if (payModeRaw && activeParent.payment_mode === "Credit") {
         activeParent.payment_mode = normalizePaymentMode(payModeRaw);
       }
@@ -258,7 +278,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         activeParent.pay_invoice_ref = payInvRef;
       }
       if (rawPayout > 0) {
-        activeParent.doctor_payout += rawPayout;
+        activeParent.doctor_payout = round2(activeParent.doctor_payout + rawPayout);
         if (payoutStatusFromRow === "paid") {
           activeParent.doctor_payout_status = "paid";
         } else if (activeParent.doctor_payout_status === "na") {
@@ -282,8 +302,8 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         qty,
         amount: lineAmount,
       });
-      if (rawCrNote > 0) target.cr_note += rawCrNote;
-      if (derivedPaid > 0) target.paid_amount += derivedPaid;
+      if (rawCrNote !== 0) target.cr_note = round2(target.cr_note + rawCrNote);
+      if (derivedPaid !== 0) target.paid_amount = round2(target.paid_amount + derivedPaid);
       if (payModeRaw && target.payment_mode === "Credit") {
         target.payment_mode = normalizePaymentMode(payModeRaw);
       }
@@ -294,7 +314,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
         target.pay_invoice_ref = payInvRef;
       }
       if (rawPayout > 0) {
-        target.doctor_payout += rawPayout;
+        target.doctor_payout = round2(target.doctor_payout + rawPayout);
         if (payoutStatusFromRow === "paid") {
           target.doctor_payout_status = "paid";
         } else if (target.doctor_payout_status === "na") {
@@ -321,7 +341,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
     lastInstitute = instituteName;
     lastSalesRep = salesRep;
 
-    const { financialMonth } = deriveFinancialMonth(invoiceDate);
+    const financialMonth = deriveSheetFinancialMonth(monthTab, invoiceDate);
     const division = inferDivision({
       manufacturer: canonMfr,
       product: canonProduct,
@@ -332,6 +352,7 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
     const finalInvNo =
       scopedInvNo || `UNNUMBERED-${(monthTab || "SHEET").replace(/\s+/g, "")}-${groups.length + 1}`;
 
+    const totalAmt = round2(lineAmount - rawCrNote);
     const grp: ParsedSheetInvoice = {
       invoice_no: finalInvNo,
       invoice_date: invoiceDate,
@@ -343,9 +364,9 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
       sales_rep: salesRep,
       base_amount: lineAmount,
       cr_note: rawCrNote,
-      total_amount: Math.max(0, lineAmount - rawCrNote),
+      total_amount: totalAmt,
       paid_amount: derivedPaid,
-      due_amount: Math.max(0, Math.max(0, lineAmount - rawCrNote) - derivedPaid),
+      due_amount: round2(totalAmt - derivedPaid),
       payment_mode: normalizePaymentMode(payModeRaw),
       payment_date: payDate || (derivedPaid > 0 ? invoiceDate : null),
       pay_invoice_ref: payInvRef,
@@ -504,7 +525,6 @@ export async function syncGoogleSheetToCrm(
   }
 
   interface UpsertRow {
-    id?: string;
     invoice_no: string;
     invoice_date: string;
     financial_month: string;
@@ -522,8 +542,8 @@ export async function syncGoogleSheetToCrm(
     doctor_payout_status: DoctorPayoutStatus;
   }
 
-  const newRows: UpsertRow[] = [];
-  const updateRows: (UpsertRow & { id: string })[] = [];
+  const upsertRows: UpsertRow[] = [];
+  const existingIdsToClear: string[] = [];
   const itemsByInvNo = new Map<string, ParsedSheetItem[]>();
   const paymentMetaByInvNo = new Map<
     string,
@@ -532,14 +552,13 @@ export async function syncGoogleSheetToCrm(
 
   for (const inv of normalizedInvoices) {
     const invKey = inv.invoice_no.trim().toLowerCase();
-    const { financialMonth } = deriveFinancialMonth(inv.invoice_date);
-    const baseAmount = inv.items.reduce((s, it) => s + Number(it.amount || 0), 0);
-    const crNote = Math.max(0, Number(inv.cr_note || 0));
-    const totalAmount = Math.max(0, baseAmount - crNote);
-    const paidAmount = Math.min(totalAmount, Math.max(0, Number(inv.paid_amount || 0)));
+    const financialMonth = inv.financial_month || deriveSheetFinancialMonth(monthTab, inv.invoice_date);
+    const baseAmount = round2(inv.items.reduce((s, it) => s + Number(it.amount || 0), 0));
+    const crNote = round2(inv.cr_note);
+    const paidAmount = round2(inv.paid_amount);
     const paymentMode: PaymentMode = inv.payment_mode;
     const paymentDate: string | null = paidAmount > 0 ? inv.payment_date || inv.invoice_date : inv.payment_date || null;
-    const doctorPayout = Math.max(0, Number(inv.doctor_payout || 0));
+    const doctorPayout = Math.max(0, round2(inv.doctor_payout));
 
     const existing = existingByInvNo.get(invKey);
     const doctorPayoutStatus: DoctorPayoutStatus =
@@ -550,43 +569,26 @@ export async function syncGoogleSheetToCrm(
         : "na";
 
     if (existing) {
-      updateRows.push({
-        id: existing.id,
-        invoice_no: existing.invoice_no,
-        invoice_date: inv.invoice_date,
-        financial_month: financialMonth,
-        division: inv.division,
-        institute_name: inv.institute_name,
-        doctor_name: inv.doctor_name,
-        case_type: inv.case_type,
-        sales_rep: inv.sales_rep,
-        base_amount: baseAmount,
-        cr_note: crNote,
-        paid_amount: paidAmount,
-        payment_mode: paymentMode,
-        payment_date: paymentDate,
-        doctor_payout: doctorPayout,
-        doctor_payout_status: doctorPayoutStatus,
-      });
-    } else {
-      newRows.push({
-        invoice_no: inv.invoice_no,
-        invoice_date: inv.invoice_date,
-        financial_month: financialMonth,
-        division: inv.division,
-        institute_name: inv.institute_name,
-        doctor_name: inv.doctor_name,
-        case_type: inv.case_type,
-        sales_rep: inv.sales_rep,
-        base_amount: baseAmount,
-        cr_note: crNote,
-        paid_amount: paidAmount,
-        payment_mode: paymentMode,
-        payment_date: paymentDate,
-        doctor_payout: doctorPayout,
-        doctor_payout_status: doctorPayoutStatus,
-      });
+      existingIdsToClear.push(existing.id);
     }
+
+    upsertRows.push({
+      invoice_no: existing ? existing.invoice_no : inv.invoice_no,
+      invoice_date: inv.invoice_date,
+      financial_month: financialMonth,
+      division: inv.division,
+      institute_name: inv.institute_name,
+      doctor_name: inv.doctor_name,
+      case_type: inv.case_type,
+      sales_rep: inv.sales_rep,
+      base_amount: baseAmount,
+      cr_note: crNote,
+      paid_amount: paidAmount,
+      payment_mode: paymentMode,
+      payment_date: paymentDate,
+      doctor_payout: doctorPayout,
+      doctor_payout_status: doctorPayoutStatus,
+    });
 
     itemsByInvNo.set(invKey, inv.items);
     paymentMetaByInvNo.set(invKey, {
@@ -599,36 +601,23 @@ export async function syncGoogleSheetToCrm(
 
   const savedIdByInvKey = new Map<string, string>();
 
-  // Bulk upsert new invoices in chunks of 200
-  for (let i = 0; i < newRows.length; i += 200) {
-    const slice = newRows.slice(i, i + 200);
+  // Bulk upsert all invoices cleanly with onConflict: "invoice_no" (zero duplicates, zero clamping)
+  for (let i = 0; i < upsertRows.length; i += 200) {
+    const slice = upsertRows.slice(i, i + 200);
     const { data, error } = await supabase
       .from("invoices")
       .upsert(slice, { onConflict: "invoice_no" })
       .select("id, invoice_no");
-    if (error) throw new Error(`Bulk insert failed: ${error.message}`);
+    if (error) throw new Error(`Bulk invoice upsert failed: ${error.message}`);
     for (const r of data ?? []) {
       savedIdByInvKey.set(String(r.invoice_no).trim().toLowerCase(), r.id);
     }
   }
 
-  // Bulk upsert existing invoices in chunks of 200 (always updating paid_amount, cr_note, mode, doctor_payout)
-  for (let i = 0; i < updateRows.length; i += 200) {
-    const slice = updateRows.slice(i, i + 200);
-    const { data, error } = await supabase
-      .from("invoices")
-      .upsert(slice, { onConflict: "id" })
-      .select("id, invoice_no");
-    if (error) throw new Error(`Bulk update failed: ${error.message}`);
-    for (const r of data ?? []) {
-      savedIdByInvKey.set(String(r.invoice_no).trim().toLowerCase(), r.id);
-    }
-  }
-
-  // Replace invoice_items and invoice_payments for all updated invoices
-  const updateIds = updateRows.map((u) => u.id);
-  for (let i = 0; i < updateIds.length; i += 150) {
-    const slice = updateIds.slice(i, i + 150);
+  // Replace invoice_items and invoice_payments for all upserted invoices
+  const idsToClear = Array.from(new Set([...existingIdsToClear, ...savedIdByInvKey.values()]));
+  for (let i = 0; i < idsToClear.length; i += 150) {
+    const slice = idsToClear.slice(i, i + 150);
     const [delItemsRes, delPayRes] = await Promise.all([
       supabase.from("invoice_items").delete().in("invoice_id", slice),
       supabase.from("invoice_payments").delete().in("invoice_id", slice),
@@ -693,7 +682,9 @@ export async function syncGoogleSheetToCrm(
   }
 
   return {
-    syncedInvoices: newRows.length + updateRows.length,
+    syncedInvoices: upsertRows.length,
     syncedItems: itemPayloads.length,
   };
 }
+
+export const syncActiveTabToCRM = syncGoogleSheetToCrm;

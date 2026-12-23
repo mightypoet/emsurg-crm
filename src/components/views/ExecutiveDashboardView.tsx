@@ -16,11 +16,13 @@ import {
 } from "lucide-react";
 import { computeExecutiveSummary } from "@/lib/analytics";
 import { downloadCSV, formatINR, formatPercent } from "@/lib/format";
-import { DivisionName, InvoiceRecord } from "@/lib/types";
+import { deduplicateLatestTallyLedgers } from "@/lib/tallyExtractor";
+import { DivisionName, InvoiceRecord, TallyDebtorLedger } from "@/lib/types";
 import { DivisionSplitChart, MonthlyRevenueCollectionChart } from "../Charts";
 
 interface ExecutiveDashboardViewProps {
   invoices: InvoiceRecord[];
+  tallyLedgers?: TallyDebtorLedger[];
   onNewInvoice: () => void;
   onUploadRawSheet?: () => void;
   onSeedSampleData?: () => Promise<void>;
@@ -31,6 +33,7 @@ interface ExecutiveDashboardViewProps {
 
 export function ExecutiveDashboardView({
   invoices,
+  tallyLedgers = [],
   onNewInvoice,
   onUploadRawSheet,
   onSeedSampleData,
@@ -39,6 +42,12 @@ export function ExecutiveDashboardView({
   onNavigateMonth,
 }: ExecutiveDashboardViewProps) {
   const summary = useMemo(() => computeExecutiveSummary(invoices), [invoices]);
+
+  const officialTallyClosingDue = useMemo(() => {
+    if (!tallyLedgers || tallyLedgers.length === 0) return null;
+    const deduped = deduplicateLatestTallyLedgers(tallyLedgers);
+    return deduped.reduce((s, r) => s + Number(r.closing_balance || 0), 0);
+  }, [tallyLedgers]);
 
   const handleExportCSV = () => {
     const headers = [
@@ -196,8 +205,26 @@ export function ExecutiveDashboardView({
           >
             {formatINR(summary.due)}
           </div>
-          <div className="mt-1.5 text-xs text-slate-500 truncate">
-            {invoices.filter((i) => i.pending_due > 0).length} invoices with open balance
+          <div className="mt-1.5 space-y-1">
+            <div className="text-xs text-slate-500 truncate">
+              {summary.openBalanceCount} invoices with open balance
+            </div>
+            {summary.creditAdjustmentTotal < -0.5 && (
+              <div
+                title={formatINR(summary.creditAdjustmentTotal)}
+                className="text-[11px] font-semibold text-emerald-700 tabular-nums truncate"
+              >
+                Credit adjustments: {formatINR(summary.creditAdjustmentTotal, true)}
+              </div>
+            )}
+            {officialTallyClosingDue !== null && (
+              <div
+                title={`Latest Tally Closing Due: ${formatINR(officialTallyClosingDue)}`}
+                className="inline-flex items-center px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-800 tabular-nums truncate max-w-full"
+              >
+                Official Tally Closing Due: {formatINR(officialTallyClosingDue, true)}
+              </div>
+            )}
           </div>
         </div>
 

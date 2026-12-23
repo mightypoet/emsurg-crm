@@ -388,12 +388,18 @@ export function extractGroupedInvoicesFromSheet(
   let lastInstitute = "Apollo Hospital";
   let lastSalesRep = "Rahul Sen";
 
+  const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+
   const recomputeTotals = (inv: ExtractedInvoice) => {
-    const base = inv.items.reduce((s, it) => s + Number(it.amount || 0), 0);
-    const total = Math.max(0, base - Number(inv.cr_note || 0));
-    const due = Math.max(0, total - Number(inv.paid_amount || 0));
+    const base = round2(inv.items.reduce((s, it) => s + Number(it.amount || 0), 0));
+    const cr = round2(inv.cr_note);
+    const total = round2(base - cr);
+    const paid = round2(inv.paid_amount);
+    const due = round2(total - paid);
     inv.base_amount = base;
+    inv.cr_note = cr;
     inv.total_amount = total;
+    inv.paid_amount = paid;
     inv.due_amount = due;
   };
 
@@ -424,13 +430,19 @@ export function extractGroupedInvoicesFromSheet(
     const qty = Math.max(1, parseNum(getCell(row, "qty")) || 1);
     const rawAmount = parseNum(getCell(row, "amount"));
     const rawTotal = parseNum(getCell(row, "total_amount"));
-    const rawCrNote = Math.max(0, parseNum(getCell(row, "cr_note")));
-    const rawPaid = Math.max(0, parseNum(getCell(row, "paid_amount")));
+    const hasTotalCell =
+      getCell(row, "total_amount") !== "" &&
+      getCell(row, "total_amount") !== null &&
+      getCell(row, "total_amount") !== undefined;
+    const rawCrNote = round2(parseNum(getCell(row, "cr_note")));
+    const rawPaidCell = getCell(row, "paid_amount");
+    const hasPaidCell = rawPaidCell !== "" && rawPaidCell !== null && rawPaidCell !== undefined;
+    const rawPaid = round2(parseNum(rawPaidCell));
     const rawDueCell = getCell(row, "due_amount");
     const hasDueCell = rawDueCell !== "" && rawDueCell !== null && rawDueCell !== undefined;
     const payModeRaw = String(getCell(row, "payment_mode") ?? "").trim();
     const payDate = parseExcelDate(getCell(row, "payment_date"));
-    const rawPayout = Math.max(0, parseNum(getCell(row, "doctor_payout")));
+    const rawPayout = Math.max(0, round2(parseNum(getCell(row, "doctor_payout"))));
     const rawPayoutStatus = String(getCell(row, "doctor_payout_status") ?? "")
       .trim()
       .toLowerCase();
@@ -443,13 +455,12 @@ export function extractGroupedInvoicesFromSheet(
         ? "pending"
         : "na";
 
-    const lineAmount = rawAmount > 0 ? rawAmount : rawTotal > 0 ? rawTotal + rawCrNote : 0;
-    const derivedPaid =
-      rawPaid > 0
-        ? rawPaid
-        : rawTotal > 0 && hasDueCell
-        ? Math.max(0, rawTotal - parseNum(rawDueCell))
-        : 0;
+    const lineAmount = round2(rawAmount !== 0 ? rawAmount : rawTotal !== 0 ? rawTotal + rawCrNote : 0);
+    const derivedPaid = hasPaidCell
+      ? rawPaid
+      : hasDueCell && (hasTotalCell || rawAmount !== 0)
+      ? round2((hasTotalCell ? rawTotal : round2(rawAmount - rawCrNote)) - parseNum(rawDueCell))
+      : 0;
 
     if (!prodRaw) {
       if (!invNoRaw && activeParent && (lineAmount > 0 || rawCrNote > 0 || derivedPaid > 0 || rawPayout > 0)) {
@@ -573,8 +584,8 @@ export function extractGroupedInvoicesFromSheet(
       doctor_payout: rawPayout,
       doctor_payout_status: derivedPayoutStatus,
       base_amount: lineAmount,
-      total_amount: Math.max(0, lineAmount - rawCrNote),
-      due_amount: Math.max(0, Math.max(0, lineAmount - rawCrNote) - derivedPaid),
+      total_amount: round2(lineAmount - rawCrNote),
+      due_amount: round2(round2(lineAmount - rawCrNote) - derivedPaid),
       items: [
         {
           id: `${sheetName}-item-${idx}`,

@@ -144,8 +144,9 @@ export function InvoiceFormModal({
     () => items.reduce((sum, it) => sum + Number(it.qty || 0), 0),
     [items]
   );
-  const netTotal = Math.max(0, baseAmount - Number(crNote || 0));
-  const pendingDue = Math.max(0, netTotal - Number(paidAmount || 0));
+  const round2 = (n: number) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+  const netTotal = round2(baseAmount - Number(crNote || 0));
+  const pendingDue = round2(netTotal - Number(paidAmount || 0));
 
   const addRow = () => {
     setItems((prev) => [
@@ -561,9 +562,8 @@ export function InvoiceFormModal({
                   <input
                     type="number"
                     min={0}
-                    max={netTotal}
                     value={paidAmount}
-                    onChange={(e) => setPaidAmount(Math.max(0, Number(e.target.value)))}
+                    onChange={(e) => setPaidAmount(Number(e.target.value || 0))}
                     className="w-full min-h-[44px] sm:min-h-0 h-11 sm:h-10 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:border-teal-600"
                   />
                 </div>

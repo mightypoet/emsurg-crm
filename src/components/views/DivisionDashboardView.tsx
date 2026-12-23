@@ -8,6 +8,7 @@ import {
   computeProductAnalytics,
 } from "@/lib/analytics";
 import { DIVISIONS, formatINR, formatPercent } from "@/lib/format";
+import { inferItemDivision } from "@/lib/normalize";
 import { DivisionName, InvoiceRecord } from "@/lib/types";
 
 interface DivisionDashboardViewProps {
@@ -77,7 +78,11 @@ export function DivisionDashboardView({
         if (inv.doctor_payout_status === "paid") doctorPayoutPaid += p;
         else doctorPayoutPending += p;
       }
-      units += inv.items.reduce((s, it) => s + it.qty, 0);
+      for (const it of inv.items) {
+        if (inferItemDivision(it, inv.division) === activeDivision) {
+          units += Number(it.qty || 0);
+        }
+      }
     }
     return {
       billed,
@@ -96,7 +101,10 @@ export function DivisionDashboardView({
   const allInstitutes = useMemo(() => computeInstituteAnalytics(divInvoices), [divInvoices]);
   const visibleDoctors = showAllDoctors ? allDoctors : allDoctors.slice(0, 10);
   const visibleInstitutes = showAllInstitutes ? allInstitutes : allInstitutes.slice(0, 10);
-  const productStats = useMemo(() => computeProductAnalytics(divInvoices), [divInvoices]);
+  const productStats = useMemo(
+    () => computeProductAnalytics(divInvoices, { divisionFilter: activeDivision }),
+    [divInvoices, activeDivision]
+  );
 
   return (
     <div className="space-y-6">

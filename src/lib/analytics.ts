@@ -1,4 +1,5 @@
 import { daysBetween, DIVISIONS, FY_MONTHS } from "./format";
+import { inferItemDivision } from "./normalize";
 import {
   DistributorDirectoryEntry,
   DivisionName,
@@ -101,11 +102,17 @@ export function computeExecutiveSummary(invoices: InvoiceRecord[]): ExecutiveSum
     const dEntry = divMap.get(inv.division);
     if (dEntry) {
       dEntry.invoiceCount += 1;
-      dEntry.unitsSold += qty;
       dEntry.billed += inv.net_total;
       dEntry.collected += inv.paid_amount;
       dEntry.due += inv.pending_due;
       dEntry.doctorPayout += payout;
+    }
+    for (const it of inv.items) {
+      const itemDiv = inferItemDivision(it, inv.division);
+      const itemDivEntry = divMap.get(itemDiv);
+      if (itemDivEntry) {
+        itemDivEntry.unitsSold += Number(it.qty || 0);
+      }
     }
   }
 
@@ -522,7 +529,10 @@ export interface ProductAnalyticsResult {
   }[];
 }
 
-export function computeProductAnalytics(invoices: InvoiceRecord[]): ProductAnalyticsResult {
+export function computeProductAnalytics(
+  invoices: InvoiceRecord[],
+  options?: { divisionFilter?: DivisionName }
+): ProductAnalyticsResult {
   const prodMap = new Map<
     string,
     {
@@ -585,6 +595,10 @@ export function computeProductAnalytics(invoices: InvoiceRecord[]): ProductAnaly
     cRec.due += inv.pending_due;
 
     for (const it of inv.items) {
+      if (options?.divisionFilter) {
+        const itemDiv = inferItemDivision(it, inv.division);
+        if (itemDiv !== options.divisionFilter) continue;
+      }
       totalItemRevenue += it.amount;
       const prodKey = it.product_name.toLowerCase();
       const mfrName = it.manufacturer || it.manufacturer_name || "Unknown";

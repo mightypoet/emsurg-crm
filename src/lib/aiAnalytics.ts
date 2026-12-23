@@ -1394,7 +1394,9 @@ export function executeAnalyticsIntent(
 
   // 5. PRODUCT / MANUFACTURER / CASE TYPE ANALYTICS
   if (intent.groupBy === "product" || intent.groupBy === "manufacturer" || intent.groupBy === "case_type") {
-    const prod = computeProductAnalytics(filtered);
+    const prod = computeProductAnalytics(filtered, {
+      divisionFilter: intent.division && intent.division !== "ALL" ? intent.division : undefined,
+    });
 
     if (intent.groupBy === "manufacturer") {
       const list = prod.byManufacturer;

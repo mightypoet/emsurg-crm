@@ -55,6 +55,11 @@ const KNOWN_MANUFACTURER_ALIASES: Record<string, string> = {
   dc: "DC",
   npwt: "NPWT",
   mdl: "MDL",
+  nipro: "Nipro",
+  "b braun": "B. Braun",
+  "b. braun": "B. Braun",
+  "b.braun": "B. Braun",
+  bbraun: "B. Braun",
 };
 
 const KNOWN_CASE_TYPE_ALIASES: Record<string, string> = {
@@ -402,7 +407,7 @@ export function findFuzzyCandidates(
 const ARTHROSCOPY_MFR_REGEX =
   /\b(smith(?:\s*(?:&|and)\s*nephew)?|s\s*&\s*n|osteocare|osteo\s*care|local|m\.?\s*j\.?\s*surgical|\bmj)\b/i;
 
-const DIALYSIS_MFR_REGEX = /\b(dialysis|dc|fluid|fresenius|consumables)\b/i;
+const DIALYSIS_MFR_REGEX = /\b(dialysis|dc|fluid|fresenius|nipro|b\.?\s*braun|bbraun|consumables)\b/i;
 
 const MDL_MFR_REGEX =
   /\b(mdl|needle|tecres|tecrecs|tecrec|kypho|cure\s*surgicals?|teknimed|cell\s*surg|cellsurg|medicine|extra|raw\s*material|euro\s*screw)\b/i;
@@ -570,6 +575,64 @@ export function inferDivision(params: {
   return params.fallback ?? "Arthroscopy";
 }
 
+export function inferItemDivision(
+  item: { manufacturer?: string | null; product_name?: string | null },
+  fallback?: DivisionName
+): DivisionName {
+  const mfr = (item.manufacturer || "").trim().toLowerCase();
+  const prod = (item.product_name || "").trim().toLowerCase();
+  const mfrAndProd = `${mfr} ${prod}`.trim();
+
+  // Enforce strict line-item brand boundaries first
+  if (
+    /\bnpwt\b/i.test(mfr) ||
+    /\bnpwt\b/i.test(prod) ||
+    mfrAndProd.includes("pico") ||
+    mfrAndProd.includes("renasys") ||
+    mfrAndProd.includes("canister") ||
+    mfrAndProd.includes("wound care") ||
+    mfrAndProd.includes("foam dressing") ||
+    /(premium|economy)\s+(small|medium|large)\s+kit/i.test(prod)
+  ) {
+    return "NPWT";
+  }
+
+  if (DIALYSIS_MFR_REGEX.test(mfr)) {
+    return "Dialysis";
+  }
+
+  if (BONESURG_MFR_REGEX.test(mfr)) {
+    return "Bonesurg";
+  }
+
+  if (ARTHROSCOPY_MFR_REGEX.test(mfr)) {
+    return "Arthroscopy";
+  }
+
+  if (MDL_MFR_REGEX.test(mfr)) {
+    return "MDL";
+  }
+
+  // Non-empty unrecognized brand goes strictly to MDL (never Arthroscopy / Dialysis / Bonesurg / NPWT)
+  if (mfr) {
+    return "MDL";
+  }
+
+  return inferDivision({
+    manufacturer: "",
+    product: item.product_name || "",
+    fallback,
+  });
+}
+
+const DIVISION_PRIORITY: DivisionName[] = [
+  "Arthroscopy",
+  "Bonesurg",
+  "NPWT",
+  "Dialysis",
+  "MDL",
+];
+
 export function inferDivisionFromItems(
   items: { manufacturer?: string | null; product_name?: string | null; amount?: number | null }[],
   options?: {
@@ -593,27 +656,36 @@ export function inferDivisionFromItems(
     return inferDivision({ caseType: options?.caseType, fallback: options?.fallback });
   }
 
-  const scores = new Map<DivisionName, { amount: number; count: number }>();
+  const scores = new Map<DivisionName, { amount: number; maxItem: number; count: number }>();
   for (const it of items) {
-    const div = inferDivision({
-      manufacturer: it.manufacturer || "",
-      product: it.product_name || "",
-      caseType: options?.caseType,
-      fallback: options?.fallback,
-    });
-    const prev = scores.get(div) ?? { amount: 0, count: 0 };
-    prev.amount += Math.max(0, Number(it.amount || 0));
+    const div = inferItemDivision(it, options?.fallback);
+    const amt = Math.max(0, Number(it.amount || 0));
+    const prev = scores.get(div) ?? { amount: 0, maxItem: 0, count: 0 };
+    prev.amount += amt;
+    if (amt > prev.maxItem) prev.maxItem = amt;
     prev.count += 1;
     scores.set(div, prev);
   }
 
   let winner: DivisionName = options?.fallback ?? "Arthroscopy";
   let bestAmount = -1;
+  let bestMaxItem = -1;
   let bestCount = -1;
   for (const [div, s] of scores.entries()) {
-    if (s.amount > bestAmount || (s.amount === bestAmount && s.count > bestCount)) {
+    const betterAmount = s.amount > bestAmount;
+    const tiedAmountBetterItem = s.amount === bestAmount && s.maxItem > bestMaxItem;
+    const tiedItemBetterCount =
+      s.amount === bestAmount && s.maxItem === bestMaxItem && s.count > bestCount;
+    const tiedAllBetterPriority =
+      s.amount === bestAmount &&
+      s.maxItem === bestMaxItem &&
+      s.count === bestCount &&
+      DIVISION_PRIORITY.indexOf(div) < DIVISION_PRIORITY.indexOf(winner);
+
+    if (betterAmount || tiedAmountBetterItem || tiedItemBetterCount || tiedAllBetterPriority) {
       winner = div;
       bestAmount = s.amount;
+      bestMaxItem = s.maxItem;
       bestCount = s.count;
     }
   }

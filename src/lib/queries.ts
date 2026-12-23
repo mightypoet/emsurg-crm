@@ -811,6 +811,10 @@ export function groupRawRowsToInvoices(
           activeParent.doctor_payout_status = "pending";
         }
       }
+      activeParent.division = inferDivisionFromItems(activeParent.items, {
+        caseType: activeParent.case_type,
+        fallback: defaultDivision,
+      });
       continue;
     }
 
@@ -830,6 +834,10 @@ export function groupRawRowsToInvoices(
           target.doctor_payout_status = "pending";
         }
       }
+      target.division = inferDivisionFromItems(target.items, {
+        caseType: target.case_type,
+        fallback: defaultDivision,
+      });
       activeParent = target;
       continue;
     }

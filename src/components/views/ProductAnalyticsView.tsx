@@ -4,7 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Download, PackageSearch } from "lucide-react";
 import { computeProductAnalytics } from "@/lib/analytics";
 import { DIVISIONS, downloadCSV, formatINR, formatPercent } from "@/lib/format";
-import { InvoiceRecord } from "@/lib/types";
+import { DivisionName, InvoiceRecord } from "@/lib/types";
 
 interface ProductAnalyticsViewProps {
   invoices: InvoiceRecord[];
@@ -19,7 +19,13 @@ export function ProductAnalyticsView({ invoices }: ProductAnalyticsViewProps) {
     [invoices, division]
   );
 
-  const analytics = useMemo(() => computeProductAnalytics(filteredInvoices), [filteredInvoices]);
+  const analytics = useMemo(
+    () =>
+      computeProductAnalytics(filteredInvoices, {
+        divisionFilter: division === "ALL" ? undefined : (division as DivisionName),
+      }),
+    [filteredInvoices, division]
+  );
 
   const handleExport = () => {
     if (tab === "product") {

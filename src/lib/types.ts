@@ -15,7 +15,7 @@ export type ConfigCategory =
   | "case_type"
   | "sales_rep";
 
-export type PaymentMode = "NEFT" | "Cheque" | "Cash" | "UPI" | "Credit";
+export type PaymentMode = "NEFT" | "Cheque" | "Cash" | "UPI" | "Credit" | "Tally Reconciled";
 
 export type DoctorPayoutStatus = "pending" | "paid" | "na";
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart,
   Bar,
@@ -14,14 +14,19 @@ import {
 import {
   AlertTriangle,
   Building2,
+  Calculator,
   CheckCircle2,
   Download,
   FileUp,
   Landmark,
   Printer,
+  RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
+import type { FifoBucketScope, FifoSettleResult } from "@/lib/fifoSettle";
 import { downloadCSV, formatINR, formatPercent } from "@/lib/format";
 import {
   deduplicateLatestTallyLedgers,
@@ -60,6 +65,164 @@ export function TallyReconciliationView({
   const [search, setSearch] = useState("");
   const [savingParty, setSavingParty] = useState<string | null>(null);
   const [deletingPeriod, setDeletingPeriod] = useState(false);
+
+  // Strict FIFO Auto-Settlement Modal State
+  const [fifoOpen, setFifoOpen] = useState(false);
+  const [fifoCutoff, setFifoCutoff] = useState("2026-12-23");
+  const [fifoScope, setFifoScope] = useState<FifoBucketScope>("BOTH");
+  const [fifoLoading, setFifoLoading] = useState(false);
+  const [fifoApplying, setFifoApplying] = useState(false);
+  const [fifoUndoing, setFifoUndoing] = useState(false);
+  const [fifoPreview, setFifoPreview] = useState<FifoSettleResult | null>(null);
+  const [fifoMessage, setFifoMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [lastBatch, setLastBatch] = useState<{
+    batchId: string;
+    createdAt: string;
+    cutoffDate: string;
+    bucket: FifoBucketScope;
+    totalBillsSettled: number;
+    totalExcessSettled: number;
+    institutesAffected: number;
+  } | null>(null);
+
+  const loadLastBatch = useCallback(async () => {
+    try {
+      const res = await fetch("/api/reconciliation/fifo-settle", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setLastBatch(data.lastBatch || null);
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLastBatch();
+  }, [loadLastBatch]);
+
+  const runDryRunPreview = useCallback(
+    async (cutoff = fifoCutoff, scope = fifoScope) => {
+      setFifoLoading(true);
+      setFifoMessage(null);
+      try {
+        const res = await fetch("/api/reconciliation/fifo-settle", {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cutoffDate: cutoff,
+            bucket: scope,
+            dryRun: true,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed generating FIFO preview");
+        setFifoPreview(data as FifoSettleResult);
+      } catch (err) {
+        setFifoMessage({
+          type: "err",
+          text: err instanceof Error ? err.message : "Failed generating FIFO preview",
+        });
+      } finally {
+        setFifoLoading(false);
+      }
+    },
+    [fifoCutoff, fifoScope]
+  );
+
+  const handleOpenFifoModal = () => {
+    setFifoOpen(true);
+    setFifoMessage(null);
+    loadLastBatch();
+    runDryRunPreview(fifoCutoff, fifoScope);
+  };
+
+  const handleApplyFifo = async () => {
+    if (!fifoPreview || fifoPreview.totals.totalBillsSettled === 0) return;
+    if (
+      !window.confirm(
+        `Mark ${fifoPreview.totals.totalBillsSettled} invoices (${formatINR(
+          fifoPreview.totals.totalExcessSettled
+        )}) paid in FIFO order up to ${fifoCutoff}? You can reverse this with 1-Click Undo.`
+      )
+    ) {
+      return;
+    }
+    setFifoApplying(true);
+    setFifoMessage(null);
+    try {
+      const res = await fetch("/api/reconciliation/fifo-settle", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cutoffDate: fifoCutoff,
+          bucket: fifoScope,
+          dryRun: false,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed applying FIFO settlement");
+      setFifoMessage({
+        type: "ok",
+        text: `Applied FIFO Settlement: ${data.totals.totalBillsSettled} invoices updated (${formatINR(
+          data.totals.totalExcessSettled
+        )} settled across ${data.totals.institutesCount} institutes).`,
+      });
+      await onRefresh();
+      await loadLastBatch();
+      await runDryRunPreview(fifoCutoff, fifoScope);
+    } catch (err) {
+      setFifoMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed applying FIFO settlement",
+      });
+    } finally {
+      setFifoApplying(false);
+    }
+  };
+
+  const handleUndoLastFifo = async () => {
+    if (!lastBatch) return;
+    if (
+      !window.confirm(
+        `Undo last FIFO settlement (${lastBatch.totalBillsSettled} invoices, ${formatINR(
+          lastBatch.totalExcessSettled
+        )})? All restored invoices will revert to their exact prior paid amounts.`
+      )
+    ) {
+      return;
+    }
+    setFifoUndoing(true);
+    setFifoMessage(null);
+    try {
+      const res = await fetch(
+        `/api/reconciliation/fifo-settle?batchId=${encodeURIComponent(lastBatch.batchId)}`,
+        {
+          method: "DELETE",
+          cache: "no-store",
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed undoing settlement");
+      setFifoMessage({
+        type: "ok",
+        text: `Reverted ${data.restoredInvoices} invoices (${formatINR(
+          data.restoredAmount
+        )}) back to pre-settlement balances.`,
+      });
+      await onRefresh();
+      await loadLastBatch();
+      await runDryRunPreview(fifoCutoff, fifoScope);
+    } catch (err) {
+      setFifoMessage({
+        type: "err",
+        text: err instanceof Error ? err.message : "Failed undoing settlement",
+      });
+    } finally {
+      setFifoUndoing(false);
+    }
+  };
 
   const activePeriod =
     selectedPeriod !== "ALL" && periods.includes(selectedPeriod)
@@ -373,6 +536,13 @@ export function TallyReconciliationView({
           </div>
           <button
             type="button"
+            onClick={handleOpenFifoModal}
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-sm cursor-pointer whitespace-nowrap"
+          >
+            <Calculator className="w-4 h-4" /> Auto-Settle to Tally (FIFO)
+          </button>
+          <button
+            type="button"
             onClick={onUploadTally}
             className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm cursor-pointer"
           >
@@ -684,6 +854,249 @@ export function TallyReconciliationView({
           </table>
         </div>
       </div>
+
+      {/* Strict Division-Scoped FIFO Tally Auto-Settlement Modal */}
+      {fifoOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center sm:p-4">
+          <div className="bg-white w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] sm:max-w-4xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-4 sm:px-6 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold tracking-tight flex items-center gap-2">
+                  <Calculator className="w-5 h-5 text-teal-400 shrink-0" />
+                  Strict Division-Scoped FIFO Auto-Settlement
+                </h2>
+                <p className="text-xs text-slate-300 mt-0.5 truncate">
+                  Zero cross-bucket spillover: Dialysis settles only Dialysis; Sundry Debtors &amp; Zones settle only Non-Dialysis
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close FIFO settlement modal"
+                onClick={() => setFifoOpen(false)}
+                className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer flex items-center justify-center"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+              {/* Controls */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <div className="sm:col-span-4">
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Cutoff Date (Inclusive)
+                  </label>
+                  <input
+                    type="date"
+                    value={fifoCutoff}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setFifoCutoff(v);
+                      if (v) runDryRunPreview(v, fifoScope);
+                    }}
+                    className="w-full min-h-[44px] sm:min-h-0 h-10 sm:h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-800"
+                  />
+                </div>
+                <div className="sm:col-span-5">
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Bucket Scope
+                  </label>
+                  <select
+                    value={fifoScope}
+                    onChange={(e) => {
+                      const next = e.target.value as FifoBucketScope;
+                      setFifoScope(next);
+                      runDryRunPreview(fifoCutoff, next);
+                    }}
+                    className="w-full min-h-[44px] sm:min-h-0 h-10 sm:h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-800"
+                  >
+                    <option value="BOTH">Both Buckets (Strict Isolation)</option>
+                    <option value="DIALYSIS">Dialysis (Fluid) Only</option>
+                    <option value="OTHERS">Sundry Debtors &amp; Zones (Others)</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <button
+                    type="button"
+                    disabled={fifoLoading}
+                    onClick={() => runDryRunPreview(fifoCutoff, fifoScope)}
+                    className="w-full min-h-[44px] sm:min-h-0 h-10 sm:h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${fifoLoading ? "animate-spin" : ""}`} />
+                    {fifoLoading ? "Calculating..." : "Refresh Preview"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Last Settlement Undo Banner */}
+              {lastBatch && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-amber-950">
+                    <div className="font-bold">Last Applied Settlement Batch</div>
+                    <div className="text-[11px] text-amber-800 mt-0.5">
+                      Cutoff <strong>{lastBatch.cutoffDate}</strong> • Scope{" "}
+                      <strong>{lastBatch.bucket}</strong> •{" "}
+                      <strong>{lastBatch.totalBillsSettled}</strong> bills (
+                      <strong>{formatINR(lastBatch.totalExcessSettled)}</strong>) across{" "}
+                      <strong>{lastBatch.institutesAffected}</strong> institutes
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={fifoUndoing}
+                    onClick={handleUndoLastFifo}
+                    className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-xs font-bold text-amber-900 cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    <RotateCcw className={`w-3.5 h-3.5 ${fifoUndoing ? "animate-spin" : ""}`} />
+                    {fifoUndoing ? "Reverting..." : "1-Click Undo Last Settlement"}
+                  </button>
+                </div>
+              )}
+
+              {fifoMessage && (
+                <div
+                  className={`p-3 rounded-xl border text-xs font-semibold ${
+                    fifoMessage.type === "ok"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                      : "bg-rose-50 border-rose-200 text-rose-800"
+                  }`}
+                >
+                  {fifoMessage.text}
+                </div>
+              )}
+
+              {/* Preview Summary Cards */}
+              {fifoPreview && (
+                <>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="min-w-0 bg-slate-50 rounded-xl border border-slate-200 p-3">
+                      <div className="text-[10px] font-bold uppercase text-slate-400">Institutes / Buckets</div>
+                      <div className="text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                        {fifoPreview.totals.institutesCount}
+                      </div>
+                    </div>
+                    <div className="min-w-0 bg-slate-50 rounded-xl border border-slate-200 p-3">
+                      <div className="text-[10px] font-bold uppercase text-slate-400">Bills to Settle</div>
+                      <div className="text-lg font-bold text-teal-800 tabular-nums mt-0.5">
+                        {fifoPreview.totals.totalBillsSettled}
+                      </div>
+                    </div>
+                    <div className="min-w-0 bg-slate-50 rounded-xl border border-slate-200 p-3">
+                      <div className="text-[10px] font-bold uppercase text-slate-400">CRM Due ≤ {fifoPreview.cutoffDate}</div>
+                      <div className="text-lg font-bold text-slate-900 tabular-nums truncate mt-0.5">
+                        {formatINR(fifoPreview.totals.totalCrmDue)}
+                      </div>
+                    </div>
+                    <div className="min-w-0 bg-emerald-50 rounded-xl border border-emerald-200 p-3">
+                      <div className="text-[10px] font-bold uppercase text-emerald-700">Excess to Mark Paid</div>
+                      <div className="text-lg font-bold text-emerald-800 tabular-nums truncate mt-0.5">
+                        {formatINR(fifoPreview.totals.totalExcessSettled)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Preview Table */}
+                  <div className="w-full overflow-auto max-h-[42vh] rounded-xl border border-slate-200">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                        <tr>
+                          <th className="py-2.5 px-3 whitespace-nowrap">Institute</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">Bucket</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">CRM Due ≤ {fifoPreview.cutoffDate}</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Tally Closing</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Excess to Mark Paid</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap"># Bills Settled</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {fifoPreview.previewRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-8 text-center text-slate-500">
+                              No mapped party buckets have excess CRM due above Tally closing balance for cutoff{" "}
+                              <strong>{fifoPreview.cutoffDate}</strong>.
+                            </td>
+                          </tr>
+                        ) : (
+                          fifoPreview.previewRows.map((row) => (
+                            <tr key={`${row.bucket}-${row.instituteKey}`} className="hover:bg-slate-50">
+                              <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                                <div>{row.instituteName}</div>
+                                <div className="text-[10px] font-normal text-slate-400">
+                                  {row.tallyZones.join(", ")}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span
+                                  className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    row.bucket === "DIALYSIS"
+                                      ? "bg-violet-50 text-violet-800 border border-violet-200"
+                                      : "bg-sky-50 text-sky-800 border border-sky-200"
+                                  }`}
+                                >
+                                  {row.bucket === "DIALYSIS" ? "Dialysis (Fluid)" : "Others (Non-Dialysis)"}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums text-slate-700 whitespace-nowrap">
+                                {formatINR(row.crmDueCutoff)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums text-slate-700 whitespace-nowrap">
+                                {formatINR(row.tallyClosing)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                                {formatINR(row.excessToMarkPaid)}
+                              </td>
+                              <td
+                                title={row.invoiceNos.join(", ")}
+                                className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900 whitespace-nowrap"
+                              >
+                                {row.billsSettled}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+              <div className="text-[11px] text-slate-500">
+                Invoices dated after <strong>{fifoCutoff}</strong> are never modified.
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFifoOpen(false)}
+                  className="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    fifoApplying ||
+                    fifoLoading ||
+                    !fifoPreview ||
+                    fifoPreview.totals.totalBillsSettled === 0
+                  }
+                  onClick={handleApplyFifo}
+                  className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  {fifoApplying
+                    ? "Applying Settlement..."
+                    : `Apply FIFO Settlement (${fifoPreview?.totals.totalBillsSettled ?? 0} bills)`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

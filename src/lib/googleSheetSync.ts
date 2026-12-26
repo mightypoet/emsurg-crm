@@ -394,6 +394,10 @@ export function parseGoogleSheetRows(monthTab: string, rows: unknown[][]): Parse
 interface ExistingInvoiceSnapshot {
   id: string;
   invoice_no: string;
+  invoice_date: string;
+  paid_amount: number | string;
+  payment_mode: PaymentMode;
+  payment_date: string | null;
   doctor_payout_status: DoctorPayoutStatus | null;
 }
 
@@ -406,8 +410,8 @@ export async function syncGoogleSheetToCrm(
     return { syncedInvoices: 0, syncedItems: 0 };
   }
 
-  // Load config items, aliases, and existing invoices in parallel (tally_debtor_ledgers untouched)
-  const [cfgRes, aliasList, existingInvRows] = await Promise.all([
+  // Load config items, aliases, existing invoices, and Tally-reconciled payment markers in parallel
+  const [cfgRes, aliasList, existingInvRows, tallyReconciledIds] = await Promise.all([
     supabase.from("config_items").select("category, name, normalized_name, is_archived").range(0, 4999),
     listConfigAliases(),
     (async () => {
@@ -417,7 +421,9 @@ export async function syncGoogleSheetToCrm(
       while (true) {
         const { data, error } = await supabase
           .from("invoices")
-          .select("id, invoice_no, doctor_payout_status")
+          .select(
+            "id, invoice_no, invoice_date, paid_amount, payment_mode, payment_date, doctor_payout_status"
+          )
           .range(from, from + step - 1);
         if (error) throw new Error(error.message);
         const page = (data ?? []) as ExistingInvoiceSnapshot[];
@@ -426,6 +432,26 @@ export async function syncGoogleSheetToCrm(
         from += step;
       }
       return all;
+    })(),
+    (async () => {
+      const ids = new Set<string>();
+      let from = 0;
+      const step = 1000;
+      while (true) {
+        const { data, error } = await supabase
+          .from("invoice_payments")
+          .select("invoice_id")
+          .ilike("notes", "%[TALLY_RECONCILED]%")
+          .range(from, from + step - 1);
+        if (error) throw new Error(error.message);
+        const page = data ?? [];
+        for (const p of page) {
+          if (p.invoice_id) ids.add(p.invoice_id);
+        }
+        if (page.length < step) break;
+        from += step;
+      }
+      return ids;
     })(),
   ]);
 
@@ -543,7 +569,9 @@ export async function syncGoogleSheetToCrm(
   }
 
   const upsertRows: UpsertRow[] = [];
-  const existingIdsToClear: string[] = [];
+  const existingIdsToClearItems: string[] = [];
+  const existingIdsToClearPayments: string[] = [];
+  const preservedPaymentInvoiceIds = new Set<string>();
   const itemsByInvNo = new Map<string, ParsedSheetItem[]>();
   const paymentMetaByInvNo = new Map<
     string,
@@ -555,9 +583,11 @@ export async function syncGoogleSheetToCrm(
     const financialMonth = inv.financial_month || deriveSheetFinancialMonth(monthTab, inv.invoice_date);
     const baseAmount = round2(inv.items.reduce((s, it) => s + Number(it.amount || 0), 0));
     const crNote = round2(inv.cr_note);
-    const paidAmount = round2(inv.paid_amount);
-    const paymentMode: PaymentMode = inv.payment_mode;
-    const paymentDate: string | null = paidAmount > 0 ? inv.payment_date || inv.invoice_date : inv.payment_date || null;
+    const sheetPaid = round2(inv.paid_amount);
+    let paidAmount = sheetPaid;
+    let paymentMode: PaymentMode = inv.payment_mode;
+    let paymentDate: string | null =
+      paidAmount > 0 ? inv.payment_date || inv.invoice_date : inv.payment_date || null;
     const doctorPayout = Math.max(0, round2(inv.doctor_payout));
 
     const existing = existingByInvNo.get(invKey);
@@ -568,8 +598,33 @@ export async function syncGoogleSheetToCrm(
         ? "pending"
         : "na";
 
+    let preserveExistingPayments = false;
     if (existing) {
-      existingIdsToClear.push(existing.id);
+      existingIdsToClearItems.push(existing.id);
+
+      const existingReconciled =
+        Boolean((existing as { tally_reconciled?: boolean }).tally_reconciled) ||
+        existing.payment_mode === "Tally Reconciled" ||
+        tallyReconciledIds.has(existing.id);
+      const isOnOrBeforeCutoff = (existing.invoice_date || inv.invoice_date) <= "2026-12-23";
+      const existingPaid = round2(Number(existing.paid_amount || 0));
+
+      // Protect Tally-settled & pre-cutoff invoices from blank/lower PAID cells in Google Sheets
+      if (existingReconciled || isOnOrBeforeCutoff) {
+        paidAmount = Math.max(existingPaid, sheetPaid);
+        if (existingPaid >= sheetPaid && existingPaid > 0) {
+          paymentMode = existing.payment_mode || paymentMode;
+          paymentDate = existing.payment_date ?? paymentDate;
+          if (existingReconciled) {
+            preserveExistingPayments = true;
+            preservedPaymentInvoiceIds.add(existing.id);
+          }
+        }
+      }
+
+      if (!preserveExistingPayments) {
+        existingIdsToClearPayments.push(existing.id);
+      }
     }
 
     upsertRows.push({
@@ -614,16 +669,25 @@ export async function syncGoogleSheetToCrm(
     }
   }
 
-  // Replace invoice_items and invoice_payments for all upserted invoices
-  const idsToClear = Array.from(new Set([...existingIdsToClear, ...savedIdByInvKey.values()]));
-  for (let i = 0; i < idsToClear.length; i += 150) {
-    const slice = idsToClear.slice(i, i + 150);
-    const [delItemsRes, delPayRes] = await Promise.all([
-      supabase.from("invoice_items").delete().in("invoice_id", slice),
-      supabase.from("invoice_payments").delete().in("invoice_id", slice),
-    ]);
-    if (delItemsRes.error) throw new Error(`Failed clearing old invoice_items: ${delItemsRes.error.message}`);
-    if (delPayRes.error) throw new Error(`Failed clearing old invoice_payments: ${delPayRes.error.message}`);
+  // Replace invoice_items for all upserted invoices, and replace invoice_payments unless preserved
+  const itemIdsToClear = Array.from(new Set([...existingIdsToClearItems, ...savedIdByInvKey.values()]));
+  for (let i = 0; i < itemIdsToClear.length; i += 150) {
+    const slice = itemIdsToClear.slice(i, i + 150);
+    const { error } = await supabase.from("invoice_items").delete().in("invoice_id", slice);
+    if (error) throw new Error(`Failed clearing old invoice_items: ${error.message}`);
+  }
+
+  const payIdsToClear = Array.from(
+    new Set(
+      [...existingIdsToClearPayments, ...savedIdByInvKey.values()].filter(
+        (id) => !preservedPaymentInvoiceIds.has(id)
+      )
+    )
+  );
+  for (let i = 0; i < payIdsToClear.length; i += 150) {
+    const slice = payIdsToClear.slice(i, i + 150);
+    const { error } = await supabase.from("invoice_payments").delete().in("invoice_id", slice);
+    if (error) throw new Error(`Failed clearing old invoice_payments: ${error.message}`);
   }
 
   // Bulk insert all new invoice_items & invoice_payments
@@ -656,7 +720,7 @@ export async function syncGoogleSheetToCrm(
     }
 
     const payMeta = paymentMetaByInvNo.get(invKey);
-    if (payMeta && payMeta.paid_amount > 0) {
+    if (payMeta && payMeta.paid_amount > 0 && !preservedPaymentInvoiceIds.has(invoiceId)) {
       paymentPayloads.push({
         invoice_id: invoiceId,
         payment_date: payMeta.payment_date,

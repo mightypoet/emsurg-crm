@@ -269,6 +269,15 @@ const MONTH_ABBR_NUM: Record<string, string> = {
   dec: "12",
 };
 
+export function parsePeriodStartDateScore(periodLabel: string): string {
+  const m = String(periodLabel || "").match(/^\s*(\d{1,2})[-/\s]+([A-Za-z]{3,9})[-/\s]+(\d{2,4})\s+to\s+/i);
+  if (!m) return "";
+  const day = m[1].padStart(2, "0");
+  const mon = MONTH_ABBR_NUM[m[2].slice(0, 3).toLowerCase()] || "00";
+  const yr = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${yr}-${mon}-${day}`;
+}
+
 export function parsePeriodEndDateScore(periodLabel: string): string {
   const m = String(periodLabel || "").match(/to\s+(\d{1,2})[-/\s]+([A-Za-z]{3,9})[-/\s]+(\d{2,4})/i);
   if (!m) return "";
@@ -280,7 +289,8 @@ export function parsePeriodEndDateScore(periodLabel: string): string {
 
 /**
  * Deduplicates Tally ledgers by (zone_group, tally_party_name) keeping only the latest period's row.
- * Prevents double-counting when multiple period snapshots exist in `tally_debtor_ledgers`.
+ * When two periods share the same end date (e.g. `1-Apr-26 to 23-Dec-26` vs `1-Nov-26 to 23-Dec-26`),
+ * prefers the wider cumulative FY span (earlier start date) so full FY opening/debit/credit are preserved.
  */
 export function deduplicateLatestTallyLedgers(ledgers: TallyDebtorLedger[]): TallyDebtorLedger[] {
   const bestByKey = new Map<string, TallyDebtorLedger>();
@@ -296,7 +306,13 @@ export function deduplicateLatestTallyLedgers(ledgers: TallyDebtorLedger[]): Tal
     if (rowEnd > curEnd) {
       bestByKey.set(key, row);
     } else if (rowEnd === curEnd) {
-      if (String(row.updated_at || "") > String(existing.updated_at || "")) {
+      const rowStart = parsePeriodStartDateScore(row.period_label);
+      const curStart = parsePeriodStartDateScore(existing.period_label);
+      if (rowStart && curStart && rowStart !== curStart) {
+        if (rowStart < curStart) {
+          bestByKey.set(key, row);
+        }
+      } else if (String(row.updated_at || "") > String(existing.updated_at || "")) {
         bestByKey.set(key, row);
       }
     }

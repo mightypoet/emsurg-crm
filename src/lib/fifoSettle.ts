@@ -39,6 +39,14 @@ export const HIGH_VALUE_PARTY_MAPPINGS: Record<string, string> = {
   "ILS HOSPITAL": "ILS Saltlake",
   "THE EASTERN INDIA HEART CARE AND RESEARCH": "The Eastern",
   "Sebabrata Super Speciality Hospital & Diagonistic C": "Sebabrata Hospital",
+  "PN MEMORIAL NEUROCENTRE AND RESEARCH INSTITUTE LTD": "Desun Hospital",
+  "BAKSHI ORTHOPAEDIC": "Baksi Orthopaedics",
+  "Nipun Medical": "Nipun Siliguri",
+  "HEALTHWORLD HOSPITAL": "Healthworld Durgapur",
+  "Night Angle Hospital": "Nightingale Hospital",
+  "SYTCO INC": "Sytco",
+  "NARAYAN MEMORIAL HOSPITAL D H ROAD": "Narayana Behala",
+  "NARAYAN PHARMACY WHOLESALE": "Narayana Behala",
 };
 
 /**
@@ -74,8 +82,11 @@ export async function seedHighValuePartyMappings(): Promise<{
     const existingCrm = existing?.crm_institute_name?.trim() || "";
     const isUnset = !existingCrm;
     const isSelfMapped = existingCrm && normPartyKey(existingCrm) === normPartyKey(tallyName);
+    const isKnownStaleHealthworld =
+      tallyName === "HEALTHWORLD HOSPITAL" &&
+      normPartyKey(existingCrm) === normPartyKey("Healthworld Asalsol");
 
-    if (!existing || isUnset || isSelfMapped) {
+    if (!existing || isUnset || isSelfMapped || isKnownStaleHealthworld) {
       toUpsert.push({
         tally_party_name: existing?.tally_party_name || tallyName,
         crm_institute_name: targetCrm,
@@ -115,7 +126,10 @@ export async function seedHighValuePartyMappings(): Promise<{
     const cur = String(row.crm_institute_name || "").trim();
     const isUnset = !cur;
     const isSelfMapped = cur && normPartyKey(cur) === normPartyKey(row.tally_party_name);
-    if (isUnset || isSelfMapped) {
+    const isKnownStaleHealthworld =
+      String(row.tally_party_name).trim() === "HEALTHWORLD HOSPITAL" &&
+      normPartyKey(cur) === normPartyKey("Healthworld Asalsol");
+    if (isUnset || isSelfMapped || isKnownStaleHealthworld) {
       if (!idsToUpdateByTarget.has(targetCrm)) idsToUpdateByTarget.set(targetCrm, []);
       idsToUpdateByTarget.get(targetCrm)!.push(row.id);
     }

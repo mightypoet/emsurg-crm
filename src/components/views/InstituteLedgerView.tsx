@@ -390,8 +390,12 @@ export function InstituteLedgerView({
                 {formatINR(summary.totalCredit)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                Paid {formatINR(summary.invoicePaid + summary.manualReceipts, true)} • CrN{" "}
-                {formatINR(summary.crNote + summary.manualCreditNotes, true)}
+                {summary.tallyClosingBalance !== null
+                  ? "Tally FY Credit + Post-Cutoff"
+                  : `Paid ${formatINR(summary.invoicePaid + summary.manualReceipts, true)} • CrN ${formatINR(
+                      summary.crNote + summary.manualCreditNotes,
+                      true
+                    )}`}
               </div>
             </div>
             <div className="min-w-0 bg-rose-50/70 rounded-xl border border-rose-200 p-4">
@@ -521,6 +525,8 @@ export function InstituteLedgerView({
                               ? "bg-slate-100 text-slate-800"
                               : entry.voucherType === "Credit Note"
                               ? "bg-amber-50 text-amber-800"
+                              : entry.voucherType === "Tally Adjustment"
+                              ? "bg-violet-50 text-violet-800"
                               : "bg-emerald-50 text-emerald-800"
                           }`}
                         >

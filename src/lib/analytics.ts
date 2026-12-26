@@ -1,6 +1,7 @@
 import { daysBetween, DIVISIONS, FY_MONTHS } from "./format";
 import { inferItemDivision } from "./normalize";
-import { deduplicateLatestTallyLedgers } from "./tallyExtractor";
+import { resolveCanonicalCrmInstituteName } from "./normalize";
+import { deduplicateLatestTallyLedgers, parsePeriodEndDateScore } from "./tallyExtractor";
 import {
   DistributorDirectoryEntry,
   DivisionName,
@@ -823,7 +824,9 @@ export function buildUnifiedPartyLedger(
 
   const dirEntry = dirList.find((d) => normPartyKey(d.party_name) === targetKey) ?? null;
   const partyInvoices = sources.invoices
-    .filter((inv) => normPartyKey(inv.institute_name) === targetKey)
+    .filter(
+      (inv) => normPartyKey(resolveCanonicalCrmInstituteName(inv.institute_name)) === targetKey
+    )
     .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.id.localeCompare(b.id));
   const partyTallyRows = tallyList.filter(
     (t) => normPartyKey(t.crm_institute_name || t.tally_party_name) === targetKey
@@ -834,7 +837,7 @@ export function buildUnifiedPartyLedger(
 
   const canonicalName =
     dirEntry?.party_name ||
-    partyInvoices[0]?.institute_name ||
+    (partyInvoices[0] ? resolveCanonicalCrmInstituteName(partyInvoices[0].institute_name) : "") ||
     partyTallyRows[0]?.crm_institute_name ||
     partyManualRows[0]?.party_name ||
     partyNameOrKey;
@@ -1004,6 +1007,49 @@ export function buildUnifiedPartyLedger(
     });
   }
 
+  const round2 = (v: number) => Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+
+  const isTallyMapped = partyTallyRows.length > 0;
+  const tallyClosing = isTallyMapped
+    ? round2(partyTallyRows.reduce((s, t) => s + Number(t.closing_balance || 0), 0))
+    : null;
+  const tallyCredit = isTallyMapped
+    ? round2(partyTallyRows.reduce((s, t) => s + Number(t.credit_collected || 0), 0))
+    : 0;
+  const tallyCutoffDate = isTallyMapped
+    ? partyTallyRows
+        .map((t) => parsePeriodEndDateScore(t.period_label))
+        .filter(Boolean)
+        .sort()
+        .pop() || "2026-12-23"
+    : "";
+
+  // Reconcile pre-cutoff statement running balance against official Tally closing balance
+  if (isTallyMapped && tallyClosing !== null) {
+    let preCutoffRunning = 0;
+    for (const tx of raw) {
+      if (tx.date <= tallyCutoffDate) {
+        preCutoffRunning = round2(preCutoffRunning + tx.debit - tx.credit);
+      }
+    }
+    const tallyReconcileDiff = round2(tallyClosing - preCutoffRunning);
+    if (Math.abs(tallyReconcileDiff) > 0.01) {
+      raw.push({
+        id: `tally-adj-${targetKey}`,
+        source: "MANUAL_LEDGER",
+        date: tallyCutoffDate,
+        order: 9,
+        voucherType: "Tally Adjustment",
+        voucherRef: "TALLY-BAL",
+        narration: `Official Tally Receipts / Balance Reconciliation up to ${tallyCutoffDate}`,
+        paymentMode: "Tally Sync",
+        doctorName: "—",
+        debit: tallyReconcileDiff > 0 ? tallyReconcileDiff : 0,
+        credit: tallyReconcileDiff < 0 ? Math.abs(tallyReconcileDiff) : 0,
+      });
+    }
+  }
+
   raw.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.voucherRef.localeCompare(b.voucherRef));
 
   let running = 0;
@@ -1030,9 +1076,37 @@ export function buildUnifiedPartyLedger(
     };
   });
 
+  let finalTotalDebit = round2(totalDebit);
+  let finalTotalCredit = round2(totalCredit);
+  let finalClosingBalance = round2(totalDebit - totalCredit);
+
+  if (isTallyMapped && tallyClosing !== null) {
+    const postCutoffInvoices = partyInvoices.filter((inv) => inv.invoice_date > tallyCutoffDate);
+    const postCutoffNet = round2(
+      postCutoffInvoices.reduce(
+        (s, inv) => s + (Number(inv.net_total || 0) - Number(inv.paid_amount || 0)),
+        0
+      )
+    );
+    const postCutoffPaid = round2(
+      postCutoffInvoices.reduce((s, inv) => s + Number(inv.paid_amount || 0), 0)
+    );
+    const postCutoffManualRows = partyManualRows.filter((m) => m.entry_date > tallyCutoffDate);
+    const postCutoffManualDebit = round2(
+      postCutoffManualRows.reduce((s, m) => s + Number(m.debit_amount || 0), 0)
+    );
+    const postCutoffManualCredit = round2(
+      postCutoffManualRows.reduce((s, m) => s + Number(m.credit_amount || 0), 0)
+    );
+
+    finalClosingBalance = round2(tallyClosing + postCutoffNet + postCutoffManualDebit - postCutoffManualCredit);
+    finalTotalCredit = round2(tallyCredit + postCutoffPaid + postCutoffManualCredit);
+    finalTotalDebit = round2(finalClosingBalance + finalTotalCredit);
+  }
+
   // FIFO Ageing allocation: apply total credits against chronological debits
   fifoDebits.sort((a, b) => a.date.localeCompare(b.date));
-  let creditPool = totalCredit;
+  let creditPool = finalTotalCredit;
   const ageing = { bucket0_30: 0, bucket31_60: 0, bucket61_90: 0, bucket90Plus: 0 };
   for (const d of fifoDebits) {
     const absorbed = Math.min(d.amount, creditPool);
@@ -1046,11 +1120,6 @@ export function buildUnifiedPartyLedger(
       else ageing.bucket90Plus += remaining;
     }
   }
-
-  const tallyClosing =
-    partyTallyRows.length > 0
-      ? partyTallyRows.reduce((s, t) => s + Number(t.closing_balance || 0), 0)
-      : null;
 
   const inferredDivision =
     dirEntry?.division ||
@@ -1076,9 +1145,9 @@ export function buildUnifiedPartyLedger(
     invoicePaid,
     manualReceipts,
     manualCreditNotes,
-    totalDebit,
-    totalCredit,
-    netClosingBalance: totalDebit - totalCredit,
+    totalDebit: finalTotalDebit,
+    totalCredit: finalTotalCredit,
+    netClosingBalance: finalClosingBalance,
     tallyClosingBalance: tallyClosing,
     ageing,
   };
@@ -1097,8 +1166,9 @@ export function computeUnifiedPartySummaries(sources: UnifiedLedgerSources): Uni
     if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, d.party_name);
   }
   for (const inv of dedupedSources.invoices) {
-    const k = normPartyKey(inv.institute_name);
-    if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, inv.institute_name);
+    const canonical = resolveCanonicalCrmInstituteName(inv.institute_name);
+    const k = normPartyKey(canonical);
+    if (k && !partyNamesByKey.has(k)) partyNamesByKey.set(k, canonical);
   }
   for (const m of dedupedSources.partyLedgerEntries ?? []) {
     const k = normPartyKey(m.party_name);

@@ -731,6 +731,10 @@ export function normalizePaymentMode(raw?: string): PaymentMode {
 const INVOICE_INSTITUTE_GROUP_ALIASES: Record<string, string> = {
   "lifelinx surgimed pvt ltd": "Lifelinx",
   "m/s pan asia pharmaceuticals": "Pan Asia",
+  "baksi orthopaedic": "Baksi Orthopaedics",
+  "baksi orthopeadics": "Baksi Orthopaedics",
+  "nipun medical": "Nipun Siliguri",
+  "sytco inc": "Sytco",
 };
 
 /**

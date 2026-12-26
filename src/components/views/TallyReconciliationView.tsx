@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import type { FifoBucketScope, FifoSettleResult } from "@/lib/fifoSettle";
 import { downloadCSV, formatINR, formatPercent } from "@/lib/format";
+import { resolveCanonicalCrmInstituteName } from "@/lib/normalize";
 import {
   deduplicateLatestTallyLedgers,
   formatShortZoneName,
@@ -70,6 +71,7 @@ export function TallyReconciliationView({
   const [fifoOpen, setFifoOpen] = useState(false);
   const [fifoCutoff, setFifoCutoff] = useState("2026-12-23");
   const [fifoScope, setFifoScope] = useState<FifoBucketScope>("BOTH");
+  const [fifoOverflowSingleLedger, setFifoOverflowSingleLedger] = useState(true);
   const [fifoLoading, setFifoLoading] = useState(false);
   const [fifoApplying, setFifoApplying] = useState(false);
   const [fifoUndoing, setFifoUndoing] = useState(false);
@@ -101,7 +103,7 @@ export function TallyReconciliationView({
   }, [loadLastBatch]);
 
   const runDryRunPreview = useCallback(
-    async (cutoff = fifoCutoff, scope = fifoScope) => {
+    async (cutoff = fifoCutoff, scope = fifoScope, overflow = fifoOverflowSingleLedger) => {
       setFifoLoading(true);
       setFifoMessage(null);
       try {
@@ -112,6 +114,7 @@ export function TallyReconciliationView({
           body: JSON.stringify({
             cutoffDate: cutoff,
             bucket: scope,
+            overflowSingleLedgerDialysis: overflow,
             dryRun: true,
           }),
         });
@@ -127,14 +130,14 @@ export function TallyReconciliationView({
         setFifoLoading(false);
       }
     },
-    [fifoCutoff, fifoScope]
+    [fifoCutoff, fifoScope, fifoOverflowSingleLedger]
   );
 
   const handleOpenFifoModal = () => {
     setFifoOpen(true);
     setFifoMessage(null);
     loadLastBatch();
-    runDryRunPreview(fifoCutoff, fifoScope);
+    runDryRunPreview(fifoCutoff, fifoScope, fifoOverflowSingleLedger);
   };
 
   const handleApplyFifo = async () => {
@@ -158,6 +161,7 @@ export function TallyReconciliationView({
         body: JSON.stringify({
           cutoffDate: fifoCutoff,
           bucket: fifoScope,
+          overflowSingleLedgerDialysis: fifoOverflowSingleLedger,
           dryRun: false,
         }),
       });
@@ -171,7 +175,7 @@ export function TallyReconciliationView({
       });
       await onRefresh();
       await loadLastBatch();
-      await runDryRunPreview(fifoCutoff, fifoScope);
+      await runDryRunPreview(fifoCutoff, fifoScope, fifoOverflowSingleLedger);
     } catch (err) {
       setFifoMessage({
         type: "err",
@@ -213,7 +217,7 @@ export function TallyReconciliationView({
       });
       await onRefresh();
       await loadLastBatch();
-      await runDryRunPreview(fifoCutoff, fifoScope);
+      await runDryRunPreview(fifoCutoff, fifoScope, fifoOverflowSingleLedger);
     } catch (err) {
       setFifoMessage({
         type: "err",
@@ -255,7 +259,7 @@ export function TallyReconciliationView({
   const crmBilledByInstitute = useMemo(() => {
     const map = new Map<string, { billed: number; collected: number; due: number; count: number }>();
     for (const inv of invoices) {
-      const key = inv.institute_name.trim().toLowerCase();
+      const key = resolveCanonicalCrmInstituteName(inv.institute_name).toLowerCase();
       if (!map.has(key)) {
         map.set(key, { billed: 0, collected: 0, due: 0, count: 0 });
       }
@@ -894,7 +898,7 @@ export function TallyReconciliationView({
                     onChange={(e) => {
                       const v = e.target.value;
                       setFifoCutoff(v);
-                      if (v) runDryRunPreview(v, fifoScope);
+                      if (v) runDryRunPreview(v, fifoScope, fifoOverflowSingleLedger);
                     }}
                     className="w-full min-h-[44px] sm:min-h-0 h-10 sm:h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-800"
                   />
@@ -908,11 +912,13 @@ export function TallyReconciliationView({
                     onChange={(e) => {
                       const next = e.target.value as FifoBucketScope;
                       setFifoScope(next);
-                      runDryRunPreview(fifoCutoff, next);
+                      runDryRunPreview(fifoCutoff, next, fifoOverflowSingleLedger);
                     }}
                     className="w-full min-h-[44px] sm:min-h-0 h-10 sm:h-9 px-3 rounded-lg border border-slate-300 bg-white text-base sm:text-xs font-semibold text-slate-800"
                   >
-                    <option value="BOTH">Both Buckets (Strict Isolation)</option>
+                    <option value="BOTH">
+                      Both Buckets ({fifoOverflowSingleLedger ? "Single-Ledger Overflow" : "Strict Isolation"})
+                    </option>
                     <option value="DIALYSIS">Dialysis (Fluid) Only</option>
                     <option value="OTHERS">Sundry Debtors &amp; Zones (Others)</option>
                   </select>
@@ -921,12 +927,34 @@ export function TallyReconciliationView({
                   <button
                     type="button"
                     disabled={fifoLoading}
-                    onClick={() => runDryRunPreview(fifoCutoff, fifoScope)}
+                    onClick={() => runDryRunPreview(fifoCutoff, fifoScope, fifoOverflowSingleLedger)}
                     className="w-full min-h-[44px] sm:min-h-0 h-10 sm:h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${fifoLoading ? "animate-spin" : ""}`} />
                     {fifoLoading ? "Calculating..." : "Refresh Preview"}
                   </button>
+                </div>
+                <div className="sm:col-span-12 pt-1 border-t border-slate-200/80">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={fifoOverflowSingleLedger}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFifoOverflowSingleLedger(checked);
+                        runDryRunPreview(fifoCutoff, fifoScope, checked);
+                      }}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                    />
+                    <span className="text-xs text-slate-700 leading-snug">
+                      <span className="font-bold text-slate-900">
+                        Overflow single-ledger Dialysis hospitals into Surgical bills
+                      </span>{" "}
+                      <span className="text-[11px] text-slate-500">
+                        (Only for hospitals with a Debtors Dialysis ledger and zero ledgers in Sundry Debtors / Zones, e.g., Apollo, Fortis, Kothari, SC Bagchi. Dual-ledger hospitals like Charnok &amp; Shree Jain remain strictly isolated.)
+                      </span>
+                    </span>
+                  </label>
                 </div>
               </div>
 
@@ -1030,12 +1058,18 @@ export function TallyReconciliationView({
                               <td className="py-2.5 px-3 whitespace-nowrap">
                                 <span
                                   className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    row.bucket === "DIALYSIS"
+                                    row.overflowApplied
+                                      ? "bg-teal-50 text-teal-800 border border-teal-200"
+                                      : row.bucket === "DIALYSIS"
                                       ? "bg-violet-50 text-violet-800 border border-violet-200"
                                       : "bg-sky-50 text-sky-800 border border-sky-200"
                                   }`}
                                 >
-                                  {row.bucket === "DIALYSIS" ? "Dialysis (Fluid)" : "Others (Non-Dialysis)"}
+                                  {row.overflowApplied
+                                    ? `Dialysis + Surgical Overflow (${row.dialysisBillsSettled}D + ${row.overflowSurgicalBillsSettled}S)`
+                                    : row.bucket === "DIALYSIS"
+                                    ? "Dialysis (Fluid)"
+                                    : "Others (Non-Dialysis)"}
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums text-slate-700 whitespace-nowrap">

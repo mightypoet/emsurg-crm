@@ -727,3 +727,18 @@ export function normalizePaymentMode(raw?: string): PaymentMode {
   if (s.includes("cash")) return "Cash";
   return "Credit";
 }
+
+const INVOICE_INSTITUTE_GROUP_ALIASES: Record<string, string> = {
+  "lifelinx surgimed pvt ltd": "Lifelinx",
+  "m/s pan asia pharmaceuticals": "Pan Asia",
+};
+
+/**
+ * Resolves known multi-spelling invoice institute names into their canonical CRM institute
+ * for reconciliation and FIFO settlement grouping (e.g. Lifelinx + LIFELINX SURGIMED PVT LTD).
+ */
+export function resolveCanonicalCrmInstituteName(rawInstituteName: string): string {
+  const clean = String(rawInstituteName || "").trim();
+  if (!clean) return "";
+  return INVOICE_INSTITUTE_GROUP_ALIASES[clean.toLowerCase()] || clean;
+}

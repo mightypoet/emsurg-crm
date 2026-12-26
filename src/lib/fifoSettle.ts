@@ -1,4 +1,5 @@
 import { normPartyKey } from "./analytics";
+import { resolveCanonicalCrmInstituteName } from "./normalize";
 import { listInvoices, listTallyLedgers } from "./queries";
 import { supabase } from "./supabase";
 import { deduplicateLatestTallyLedgers } from "./tallyExtractor";
@@ -17,6 +18,123 @@ const DIALYSIS_MFR_SET = new Set([
 ]);
 
 const BATCH_KEY_PREFIX = "__FIFO_BATCH__::";
+
+/**
+ * High-value Tally -> CRM institute mappings that close common naming discrepancies.
+ */
+export const HIGH_VALUE_PARTY_MAPPINGS: Record<string, string> = {
+  "Apollo Gleneagles Hospital": "Apollo Hospital",
+  "Fortis Hospital INTERNATIONAL HOSPITAL LTD": "Fortis Hospital",
+  "FORTIS RASHBEHARI": "Fortis Hospital",
+  "Kothari Medical Centre": "Kothari Hospital",
+  "SC BAGCHI AROGYA SADAN": "SC Bagchi",
+  "Helios Medical System Pvt Ltd": "Helios Medical",
+  "The Calcutta Medical Research Institute": "CMRI",
+  "DAMA HOSPITAL": "Techno Dama",
+  "Techno Dama Cash": "Techno Dama",
+  "Ruby General Hospital": "Ruby Hospital",
+  "LIFELINX SURGIMED PVT LTD": "Lifelinx",
+  "BANGLADESH NEW PARTY": "Bangladesh New",
+  "M/S PAN ASIA PHARMACEUTICALS": "Pan Asia",
+  "ILS HOSPITAL": "ILS Saltlake",
+  "THE EASTERN INDIA HEART CARE AND RESEARCH": "The Eastern",
+  "Sebabrata Super Speciality Hospital & Diagonistic C": "Sebabrata Hospital",
+};
+
+/**
+ * Seeds missing (or self-mapped) high-value party mappings into `party_name_mappings`
+ * and updates unmapped/self-mapped `tally_debtor_ledgers.crm_institute_name` rows without
+ * overwriting any existing custom user-assigned mappings.
+ */
+export async function seedHighValuePartyMappings(): Promise<{
+  insertedOrUpdatedMappings: number;
+  updatedLedgerRows: number;
+}> {
+  const tallyNames = Object.keys(HIGH_VALUE_PARTY_MAPPINGS);
+  const { data: existingRows, error: fetchErr } = await supabase
+    .from("party_name_mappings")
+    .select("tally_party_name, crm_institute_name")
+    .in("tally_party_name", tallyNames);
+
+  if (fetchErr) throw new Error(`Failed reading party mappings: ${fetchErr.message}`);
+
+  const existingByLower = new Map<string, { tally_party_name: string; crm_institute_name: string | null }>();
+  for (const r of existingRows ?? []) {
+    existingByLower.set(String(r.tally_party_name).trim().toLowerCase(), {
+      tally_party_name: r.tally_party_name,
+      crm_institute_name: r.crm_institute_name ?? null,
+    });
+  }
+
+  const toUpsert: { tally_party_name: string; crm_institute_name: string }[] = [];
+  const ledgerUpdates: { tallyName: string; targetCrm: string }[] = [];
+
+  for (const [tallyName, targetCrm] of Object.entries(HIGH_VALUE_PARTY_MAPPINGS)) {
+    const existing = existingByLower.get(tallyName.toLowerCase());
+    const existingCrm = existing?.crm_institute_name?.trim() || "";
+    const isUnset = !existingCrm;
+    const isSelfMapped = existingCrm && normPartyKey(existingCrm) === normPartyKey(tallyName);
+
+    if (!existing || isUnset || isSelfMapped) {
+      toUpsert.push({
+        tally_party_name: existing?.tally_party_name || tallyName,
+        crm_institute_name: targetCrm,
+      });
+      ledgerUpdates.push({
+        tallyName: existing?.tally_party_name || tallyName,
+        targetCrm,
+      });
+    }
+  }
+
+  if (toUpsert.length > 0) {
+    const { error: upsertErr } = await supabase
+      .from("party_name_mappings")
+      .upsert(toUpsert, { onConflict: "tally_party_name" });
+    if (upsertErr) throw new Error(`Failed seeding party mappings: ${upsertErr.message}`);
+  }
+
+  let updatedLedgerRows = 0;
+  // Also fill null or self-mapped crm_institute_name in tally_debtor_ledgers for all 16 parties
+  const { data: ledgerRows, error: ledErr } = await supabase
+    .from("tally_debtor_ledgers")
+    .select("id, tally_party_name, crm_institute_name")
+    .in("tally_party_name", tallyNames);
+
+  if (ledErr) throw new Error(`Failed reading tally ledgers for mapping seed: ${ledErr.message}`);
+
+  const targetByLower = new Map<string, string>(
+    Object.entries(HIGH_VALUE_PARTY_MAPPINGS).map(([k, v]) => [k.toLowerCase(), v])
+  );
+  const nowIso = new Date().toISOString();
+
+  const idsToUpdateByTarget = new Map<string, string[]>();
+  for (const row of ledgerRows ?? []) {
+    const targetCrm = targetByLower.get(String(row.tally_party_name).trim().toLowerCase());
+    if (!targetCrm) continue;
+    const cur = String(row.crm_institute_name || "").trim();
+    const isUnset = !cur;
+    const isSelfMapped = cur && normPartyKey(cur) === normPartyKey(row.tally_party_name);
+    if (isUnset || isSelfMapped) {
+      if (!idsToUpdateByTarget.has(targetCrm)) idsToUpdateByTarget.set(targetCrm, []);
+      idsToUpdateByTarget.get(targetCrm)!.push(row.id);
+    }
+  }
+
+  for (const [targetCrm, ids] of idsToUpdateByTarget.entries()) {
+    const { error: updErr } = await supabase
+      .from("tally_debtor_ledgers")
+      .update({ crm_institute_name: targetCrm, updated_at: nowIso })
+      .in("id", ids);
+    if (updErr) throw new Error(`Failed updating tally ledger crm_institute_name: ${updErr.message}`);
+    updatedLedgerRows += ids.length;
+  }
+
+  return {
+    insertedOrUpdatedMappings: toUpsert.length || ledgerUpdates.length,
+    updatedLedgerRows,
+  };
+}
 
 function round2(n: number): number {
   const v = Number(n || 0);
@@ -91,6 +209,9 @@ export interface FifoPreviewRow {
   targetDue: number;
   excessToMarkPaid: number;
   billsSettled: number;
+  dialysisBillsSettled: number;
+  overflowSurgicalBillsSettled: number;
+  overflowApplied: boolean;
   invoiceNos: string[];
 }
 
@@ -99,6 +220,7 @@ export interface FifoSettlementBatchSnapshot {
   createdAt: string;
   cutoffDate: string;
   bucket: FifoBucketScope;
+  overflowSingleLedgerDialysis?: boolean;
   totalBillsSettled: number;
   totalExcessSettled: number;
   institutesAffected: number;
@@ -111,6 +233,7 @@ export interface FifoSettleResult {
   dryRun: boolean;
   cutoffDate: string;
   bucket: FifoBucketScope;
+  overflowSingleLedgerDialysis: boolean;
   batchId?: string;
   previewRows: FifoPreviewRow[];
   totals: {
@@ -126,9 +249,21 @@ function buildFifoPlan(
   invoices: InvoiceRecord[],
   tallyLedgers: TallyDebtorLedger[],
   cutoffDate: string,
-  bucketScope: FifoBucketScope
+  bucketScope: FifoBucketScope,
+  overflowSingleLedgerDialysis: boolean
 ): { previewRows: FifoPreviewRow[]; changes: FifoInvoiceChange[] } {
   const latestTally = deduplicateLatestTallyLedgers(tallyLedgers);
+
+  // Detect across ALL Tally zones which institutes have an OTHERS ledger (Sundry Debtors or 5 regional zones)
+  // BEFORE bucketScope filtering so dual-ledger hospitals (Charnok, Shree Jain, Sterling, Reliable) always keep strict isolation.
+  const instHasOthersLedger = new Set<string>();
+  for (const row of latestTally) {
+    const crmName = String(row.crm_institute_name || "").trim();
+    if (!crmName) continue;
+    if (classifyTallyZoneBucket(row.zone_group) === "OTHERS") {
+      instHasOthersLedger.add(normPartyKey(crmName));
+    }
+  }
 
   // Group mapped Tally closing balances by (bucket, normalized crm_institute_name)
   const tallyGroups = new Map<
@@ -170,9 +305,9 @@ function buildFifoPlan(
   for (const inv of invoices) {
     if (!inv.invoice_date || inv.invoice_date > cutoffDate) continue;
     const invBucket: FifoBucketLabel = isDialysisInvoice(inv) ? "DIALYSIS" : "OTHERS";
-    if (bucketScope !== "BOTH" && invBucket !== bucketScope) continue;
 
-    const instKey = normPartyKey(inv.institute_name);
+    const canonicalName = resolveCanonicalCrmInstituteName(inv.institute_name);
+    const instKey = normPartyKey(canonicalName);
     if (!instKey) continue;
     const groupKey = `${invBucket}::${instKey}`;
     if (!invoicesByBucketInst.has(groupKey)) {
@@ -185,11 +320,21 @@ function buildFifoPlan(
   const allChanges: FifoInvoiceChange[] = [];
 
   for (const [groupKey, tGroup] of tallyGroups.entries()) {
-    const bucketInvoices = invoicesByBucketInst.get(groupKey) ?? [];
-    if (bucketInvoices.length === 0) continue;
+    const isSingleLedgerDialysisOverflow =
+      tGroup.bucket === "DIALYSIS" &&
+      overflowSingleLedgerDialysis &&
+      !instHasOthersLedger.has(tGroup.instituteKey);
+
+    const primaryInvoices = invoicesByBucketInst.get(groupKey) ?? [];
+    const overflowInvoices = isSingleLedgerDialysisOverflow
+      ? invoicesByBucketInst.get(`OTHERS::${tGroup.instituteKey}`) ?? []
+      : [];
+
+    if (primaryInvoices.length === 0 && overflowInvoices.length === 0) continue;
 
     const crmDueCutoff = round2(
-      bucketInvoices.reduce((s, inv) => s + Number(inv.pending_due || 0), 0)
+      primaryInvoices.reduce((s, inv) => s + Number(inv.pending_due || 0), 0) +
+        overflowInvoices.reduce((s, inv) => s + Number(inv.pending_due || 0), 0)
     );
     const targetDue = Math.max(0, round2(tGroup.tallyClosing));
 
@@ -198,15 +343,23 @@ function buildFifoPlan(
 
     let remainingExcess = round2(crmDueCutoff - targetDue);
 
-    // Strict FIFO order: oldest invoice_date ASC, id ASC
-    const unpaidFifo = bucketInvoices
-      .filter((inv) => Number(inv.pending_due || 0) > 0.01)
-      .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.id.localeCompare(b.id));
+    // Strict FIFO within bucket: Dialysis bills first, then overflow surgical/other bills ONLY when eligible
+    const sortFifo = (arr: InvoiceRecord[]) =>
+      arr
+        .filter((inv) => Number(inv.pending_due || 0) > 0.01)
+        .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.id.localeCompare(b.id));
+
+    const orderedCandidates: { inv: InvoiceRecord; isOverflow: boolean }[] = [
+      ...sortFifo(primaryInvoices).map((inv) => ({ inv, isOverflow: false })),
+      ...sortFifo(overflowInvoices).map((inv) => ({ inv, isOverflow: true })),
+    ];
 
     const settledNos: string[] = [];
     let settledForParty = 0;
+    let dialysisBillsSettled = 0;
+    let overflowSurgicalBillsSettled = 0;
 
-    for (const inv of unpaidFifo) {
+    for (const { inv, isOverflow } of orderedCandidates) {
       if (remainingExcess <= 0.01) break;
       const invDue = round2(Number(inv.pending_due || 0));
       if (invDue <= 0.01) continue;
@@ -226,7 +379,7 @@ function buildFifoPlan(
         invoice_date: inv.invoice_date,
         institute_name: inv.institute_name,
         division: inv.division,
-        bucket: tGroup.bucket,
+        bucket: isOverflow ? "OTHERS" : tGroup.bucket,
         previous_paid_amount: prevPaid,
         new_paid_amount: newPaid,
         settled_delta: applyAmt,
@@ -239,6 +392,11 @@ function buildFifoPlan(
       settledNos.push(inv.invoice_no);
       settledForParty = round2(settledForParty + applyAmt);
       remainingExcess = round2(remainingExcess - applyAmt);
+      if (isOverflow) {
+        overflowSurgicalBillsSettled += 1;
+      } else if (tGroup.bucket === "DIALYSIS") {
+        dialysisBillsSettled += 1;
+      }
     }
 
     if (settledForParty > 0.01 && settledNos.length > 0) {
@@ -252,6 +410,9 @@ function buildFifoPlan(
         targetDue,
         excessToMarkPaid: settledForParty,
         billsSettled: settledNos.length,
+        dialysisBillsSettled,
+        overflowSurgicalBillsSettled,
+        overflowApplied: overflowSurgicalBillsSettled > 0,
         invoiceNos: settledNos,
       });
     }
@@ -265,14 +426,23 @@ export async function runFifoTallySettlement(params: {
   cutoffDate?: string;
   bucket?: FifoBucketScope;
   dryRun?: boolean;
+  overflowSingleLedgerDialysis?: boolean;
 }): Promise<FifoSettleResult> {
   const cutoffDate = (params.cutoffDate || "2026-12-23").trim() || "2026-12-23";
   const bucket: FifoBucketScope =
     params.bucket === "DIALYSIS" || params.bucket === "OTHERS" ? params.bucket : "BOTH";
   const dryRun = Boolean(params.dryRun);
+  const overflowSingleLedgerDialysis = params.overflowSingleLedgerDialysis ?? true;
 
+  await seedHighValuePartyMappings();
   const [invoices, tallyLedgers] = await Promise.all([listInvoices(), listTallyLedgers()]);
-  const { previewRows, changes } = buildFifoPlan(invoices, tallyLedgers, cutoffDate, bucket);
+  const { previewRows, changes } = buildFifoPlan(
+    invoices,
+    tallyLedgers,
+    cutoffDate,
+    bucket,
+    overflowSingleLedgerDialysis
+  );
 
   const totals = {
     institutesCount: previewRows.length,
@@ -288,6 +458,7 @@ export async function runFifoTallySettlement(params: {
       dryRun: true,
       cutoffDate,
       bucket,
+      overflowSingleLedgerDialysis,
       previewRows,
       totals,
     };
@@ -340,6 +511,7 @@ export async function runFifoTallySettlement(params: {
     createdAt: new Date().toISOString(),
     cutoffDate,
     bucket,
+    overflowSingleLedgerDialysis,
     totalBillsSettled: totals.totalBillsSettled,
     totalExcessSettled: totals.totalExcessSettled,
     institutesAffected: totals.institutesCount,
@@ -361,6 +533,7 @@ export async function runFifoTallySettlement(params: {
     dryRun: false,
     cutoffDate,
     bucket,
+    overflowSingleLedgerDialysis,
     batchId,
     previewRows,
     totals,

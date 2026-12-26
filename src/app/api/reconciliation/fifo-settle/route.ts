@@ -27,12 +27,14 @@ export async function POST(req: NextRequest) {
       cutoffDate?: string;
       bucket?: FifoBucketScope;
       dryRun?: boolean;
+      overflowSingleLedgerDialysis?: boolean;
     };
 
     const result = await runFifoTallySettlement({
       cutoffDate: body.cutoffDate || "2026-12-23",
       bucket: body.bucket || "BOTH",
       dryRun: body.dryRun ?? true,
+      overflowSingleLedgerDialysis: body.overflowSingleLedgerDialysis ?? true,
     });
 
     return NextResponse.json(result);
